@@ -1,0 +1,22 @@
+[package]
+name = "folio"
+version = "0.1.0"
+edition = "2021"
+description = "Visor de Markdown nativo para Linux"
+license = "MIT"
+
+[dependencies]
+directories = "6.0.0"
+iced = { version = "0.14.0", features = ["markdown", "highlighter", "image", "svg", "tokio", "advanced"] }
+notify = "9.0.0"
+pulldown-cmark = "0.13.6"
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+syntect = "5.3.0"
+toml = "1.2.3"
+tokio = { version = "1", features = ["time"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
