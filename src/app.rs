@@ -3,7 +3,7 @@
 use crate::theme::{self, Mode};
 use crate::watcher;
 use iced::keyboard::{self, Key, Modifiers};
-use iced::widget::{center, container, markdown, mouse_area, row, scrollable, text, Space};
+use iced::widget::{center, stack, container, markdown, mouse_area, row, scrollable, text, Space};
 use iced::{event, window, Element, Event, Length, Subscription, Task, Theme};
 use std::path::PathBuf;
 
@@ -34,12 +34,12 @@ struct Folio {
 enum Message {
     OpenDialog,
     Opened(Option<PathBuf>),
-    Load(PathBuf),
     Reload,
     LinkClicked(markdown::Uri),
     Key(Key, Modifiers),
     Dropped(PathBuf),
     Drag,
+    Resize(window::Direction),
     Close,
     Minimize,
     ToggleMaximize,
@@ -61,9 +61,8 @@ impl Folio {
             mode: Mode::system(),
             zoom: 1.0,
         };
-        match path {
-            Some(p) => s.load(p),
-            None => {}
+        if let Some(p) = path {
+            s.load(p);
         }
         (s, Task::none())
     }
@@ -104,7 +103,7 @@ impl Folio {
                     Message::Opened,
                 );
             }
-            Message::Opened(Some(p)) | Message::Load(p) | Message::Dropped(p) => self.load(p),
+            Message::Opened(Some(p)) | Message::Dropped(p) => self.load(p),
             Message::Opened(None) => {}
             Message::Reload => {
                 if let Some(p) = self.path.clone() {
@@ -126,6 +125,7 @@ impl Folio {
             },
             Message::Key(..) => {}
             Message::Drag => return window::oldest().and_then(window::drag),
+            Message::Resize(d) => return window::oldest().and_then(move |id| window::drag_resize(id, d)),
             Message::Close => return window::oldest().and_then(window::close),
             Message::Minimize => {
                 return window::oldest().and_then(|id| window::minimize(id, true))
@@ -208,6 +208,38 @@ impl Folio {
             .height(Length::Fill)
             .into()
         };
-        iced::widget::column![self.titlebar(), Space::new().height(0), body].into()
+        let main = iced::widget::column![self.titlebar(), Space::new().height(0), body];
+        stack![main, resize_borders()].into()
     }
+}
+
+/// Bordes invisibles para redimensionar la ventana sin decoraciones.
+fn resize_borders<'a>() -> Element<'a, Message> {
+    use iced::mouse::Interaction as I;
+    use window::Direction as D;
+    const E: f32 = 5.0;
+    const C: f32 = 12.0;
+    let zone = |w: Length, h: Length, d: D, i: I| -> Element<'a, Message> {
+        mouse_area(Space::new().width(w).height(h))
+            .on_press(Message::Resize(d))
+            .interaction(i)
+            .into()
+    };
+    let top = row![
+        zone(Length::Fixed(C), Length::Fixed(E), D::NorthWest, I::ResizingDiagonallyDown),
+        zone(Length::Fill, Length::Fixed(E), D::North, I::ResizingVertically),
+        zone(Length::Fixed(C), Length::Fixed(E), D::NorthEast, I::ResizingDiagonallyUp),
+    ];
+    let mid = row![
+        zone(Length::Fixed(E), Length::Fill, D::West, I::ResizingHorizontally),
+        Space::new().width(Length::Fill).height(Length::Fill),
+        zone(Length::Fixed(E), Length::Fill, D::East, I::ResizingHorizontally),
+    ]
+    .height(Length::Fill);
+    let bottom = row![
+        zone(Length::Fixed(C), Length::Fixed(E), D::SouthWest, I::ResizingDiagonallyUp),
+        zone(Length::Fill, Length::Fixed(E), D::South, I::ResizingVertically),
+        zone(Length::Fixed(C), Length::Fixed(E), D::SouthEast, I::ResizingDiagonallyDown),
+    ];
+    iced::widget::column![top, mid, bottom].into()
 }

@@ -4,12 +4,12 @@ use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::stream;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Emite `()` cada vez que cambia el archivo (mira el directorio padre para
 /// sobrevivir a guardados atómicos que reemplazan el archivo).
-pub fn watch(path: &PathBuf) -> impl Stream<Item = ()> {
-    let path = path.clone();
+pub fn watch(path: &Path) -> impl Stream<Item = ()> {
+    let path = path.to_path_buf();
     stream::channel(8, async move |mut out| {
         let (tx, mut rx) = mpsc::unbounded();
         let target = path.clone();
