@@ -4,7 +4,7 @@ Visor y editor de Markdown **nativo** para Linux, escrito en Rust. Sin Electron,
 
 Abre un `.md` y lo lees; pulsa `Ctrl+E` y lo editas, con vista previa en vivo si quieres. Diseño propio, minimalista y rápido, con temas claro y oscuro de primera clase.
 
-![Folio en modo claro](docs/captura-claro.png)
+![Folio en modo lectura, tema claro](docs/capturas/01-lectura-claro.png)
 
 ## Características
 
