@@ -24,7 +24,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           tar -C target/release -czf "dist/folio-$VERSION-linux-x86_64.tar.gz" folio
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/*.AppImage
