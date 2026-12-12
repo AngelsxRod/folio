@@ -125,6 +125,7 @@ struct Folio {
     focus: bool,
     search: Option<SearchState>,
     palette: Option<PaletteState>,
+    settings: bool,
     toast: Option<(String, Instant)>,
     confirm_close: Option<u64>,
     confirm_quit: bool,
@@ -178,6 +179,10 @@ enum Message {
     ToggleToc,
     ToggleFocus,
     ToggleTheme,
+    ToggleSettings,
+    SetThemePref(ThemePref),
+    SetLangPref(LangPref),
+    SystemCheck,
     ToggleLanguage,
     Zoom(f32),
     ToggleFrontmatter,
@@ -227,6 +232,60 @@ struct Viewer {
 impl<'a> markdown::Viewer<'a, Message> for Viewer {
     fn on_link_click(url: markdown::Uri) -> Message {
         Message::LinkClicked(url)
+    }
+
+    fn heading(
+        &self,
+        settings: markdown::Settings,
+        level: &'a markdown::HeadingLevel,
+        content: &'a markdown::Text,
+        index: usize,
+    ) -> Element<'a, Message> {
+        use markdown::HeadingLevel as H;
+        let tk = self.tokens;
+        let size = match level {
+            H::H1 => settings.h1_size,
+            H::H2 => settings.h2_size,
+            H::H3 => settings.h3_size,
+            H::H4 => settings.h4_size,
+            H::H5 => settings.h5_size,
+            H::H6 => settings.h6_size,
+        };
+        let bold = iced::Font {
+            weight: iced::font::Weight::Bold,
+            ..theme::UI_FONT
+        };
+        let mut style = settings.style;
+        style.font = bold;
+        let title = iced::widget::rich_text(content.spans(style))
+            .on_link_click(<Self as markdown::Viewer<'a, Message>>::on_link_click)
+            .size(size)
+            .font(bold)
+            .line_height(iced::widget::text::LineHeight::Relative(1.25));
+        let mut col = column![title].spacing(size.0 * 0.35);
+        if matches!(level, H::H1 | H::H2) {
+            col = col.push(rule::horizontal(1).style(ui::line(tk)));
+        }
+        let top = if index > 0 { size.0 * 0.8 } else { 0.0 };
+        container(col).padding(iced::padding::top(top)).into()
+    }
+
+    fn paragraph(
+        &self,
+        settings: markdown::Settings,
+        content: &markdown::Text,
+    ) -> Element<'a, Message> {
+        iced::widget::rich_text(content.spans(settings.style))
+            .size(settings.text_size)
+            .line_height(iced::widget::text::LineHeight::Relative(1.6))
+            .on_link_click(<Self as markdown::Viewer<'a, Message>>::on_link_click)
+            .into()
+    }
+
+    fn rule(&self, _settings: markdown::Settings) -> Element<'a, Message> {
+        container(rule::horizontal(1).style(ui::line(self.tokens)))
+            .padding([6, 0])
+            .into()
     }
 
     fn code_block(
@@ -360,6 +419,7 @@ impl Folio {
             focus: false,
             search: None,
             palette: None,
+            settings: false,
             toast: None,
             confirm_close: None,
             confirm_quit: false,
@@ -667,13 +727,23 @@ impl Folio {
         Task::none()
     }
 
-    fn set_theme_pref(&mut self, mode: Mode) {
-        self.mode = mode;
-        self.cfg.theme = match mode {
-            Mode::Light => ThemePref::Light,
-            Mode::Dark => ThemePref::Dark,
-        };
+    /// Fija la preferencia de tema (claro, oscuro o seguir al sistema) y anima el cambio.
+    fn set_theme_pref(&mut self, pref: ThemePref) {
+        self.cfg.theme = pref;
         self.cfg.save();
+        let mode = match pref {
+            ThemePref::Light => Mode::Light,
+            ThemePref::Dark => Mode::Dark,
+            ThemePref::Auto => Mode::system(),
+        };
+        self.apply_mode(mode);
+    }
+
+    fn apply_mode(&mut self, mode: Mode) {
+        if mode == self.mode {
+            return;
+        }
+        self.mode = mode;
         let (e, p) = (self.ed_w, self.pv_w);
         self.start_tween(mode.tokens(), e, p);
     }
@@ -720,6 +790,7 @@ impl Folio {
             Cmd::Split => Message::ToggleSplit,
             Cmd::Find => Message::OpenSearch,
             Cmd::Theme => Message::ToggleTheme,
+            Cmd::Settings => Message::ToggleSettings,
             Cmd::Toc => Message::ToggleToc,
             Cmd::Focus => Message::ToggleFocus,
             Cmd::ExportHtml => Message::Export(ExportKind::Html),
@@ -763,6 +834,10 @@ impl Folio {
 
     fn on_key(&mut self, key: Key, mods: Modifiers) -> Task<Message> {
         if matches!(key, Key::Named(Named::Escape)) {
+            if self.settings {
+                self.settings = false;
+                return Task::none();
+            }
             if self.palette.is_some() {
                 return self.update(Message::ClosePalette);
             }
@@ -806,6 +881,7 @@ impl Folio {
             ("e", true) => Message::ToggleSplit,
             ("f", _) | ("h", _) => Message::OpenSearch,
             ("p", _) => Message::OpenPalette,
+            (",", _) => Message::ToggleSettings,
             ("d", false) => Message::ToggleTheme,
             ("z", false) => Message::Undo,
             ("z", true) | ("y", _) => Message::Redo,
@@ -1062,8 +1138,23 @@ impl Folio {
                 });
             }
             Message::ToggleTheme => {
-                let m = self.mode_target().toggle();
-                self.set_theme_pref(m);
+                let pref = match self.mode_target().toggle() {
+                    Mode::Light => ThemePref::Light,
+                    Mode::Dark => ThemePref::Dark,
+                };
+                self.set_theme_pref(pref);
+            }
+            Message::ToggleSettings => self.settings = !self.settings,
+            Message::SetThemePref(p) => self.set_theme_pref(p),
+            Message::SetLangPref(p) => {
+                self.cfg.language = p;
+                self.lang = Lang::resolve(p);
+                self.cfg.save();
+            }
+            Message::SystemCheck => {
+                if self.cfg.theme == ThemePref::Auto {
+                    self.apply_mode(Mode::system());
+                }
             }
             Message::ToggleLanguage => {
                 self.lang = match self.lang {
@@ -1474,6 +1565,10 @@ impl Folio {
         if self.needs_tick() {
             subs.push(time::every(Duration::from_millis(150)).map(Message::Tick));
         }
+        if self.cfg.theme == ThemePref::Auto {
+            // Sigue los cambios de tema del sistema mientras la preferencia sea «Sistema».
+            subs.push(time::every(Duration::from_secs(3)).map(|_| Message::SystemCheck));
+        }
         if self.tween.is_some() {
             subs.push(window::frames().map(Message::Frame));
         }
@@ -1520,7 +1615,7 @@ impl Folio {
             } else {
                 ""
             };
-            let label = format!("{mark}{}", self.tab_title(d));
+            let label = format!("{mark}{}", shorten(&self.tab_title(d), 17));
             let tab = row![
                 button(text(label).size(13).wrapping(text::Wrapping::None))
                     .style(ui::flat(tk, false))
@@ -1554,6 +1649,10 @@ impl Folio {
             seg(self.tr(S::Edit), ViewMode::Edit),
             seg(self.tr(S::Split), ViewMode::Split),
             Space::new().width(6),
+            button(text("⚙").size(14))
+                .style(ui::flat(tk, self.settings))
+                .padding([2, 8])
+                .on_press(Message::ToggleSettings),
             button(text("☰").size(14))
                 .style(ui::flat(tk, self.show_toc))
                 .padding([2, 8])
@@ -1852,7 +1951,16 @@ impl Folio {
             link_color: tk.accent,
         };
         let zoom = self.cfg.zoom;
-        let settings = markdown::Settings::with_text_size(theme::BASE_SIZE * zoom, style);
+        let base = theme::BASE_SIZE * zoom;
+        let mut settings = markdown::Settings::with_text_size(base, style);
+        settings.h1_size = (base * 2.0).into();
+        settings.h2_size = (base * 1.55).into();
+        settings.h3_size = (base * 1.28).into();
+        settings.h4_size = (base * 1.1).into();
+        settings.h5_size = base.into();
+        settings.h6_size = base.into();
+        settings.code_size = (base * 0.84).into();
+        settings.spacing = (base * 1.0).into();
         let viewer = Viewer {
             base: d
                 .path
@@ -1961,6 +2069,77 @@ impl Folio {
         r.height(Length::Fill).into()
     }
 
+    fn settings_view(&self) -> Option<Element<'_, Message>> {
+        if !self.settings {
+            return None;
+        }
+        let tk = self.tokens;
+        let choice = |label: &'static str, pref: ThemePref| {
+            button(
+                text(label)
+                    .size(13.5)
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center),
+            )
+            .style(ui::flat(tk, self.cfg.theme == pref))
+            .padding([6, 10])
+            .width(Length::Fill)
+            .on_press(Message::SetThemePref(pref))
+        };
+        let lang = |label: &'static str, pref: LangPref| {
+            button(
+                text(label)
+                    .size(13.5)
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center),
+            )
+            .style(ui::flat(tk, self.cfg.language == pref))
+            .padding([6, 10])
+            .width(Length::Fill)
+            .on_press(Message::SetLangPref(pref))
+        };
+        let panel = container(
+            column![
+                row![
+                    text(self.tr(S::Settings)).size(15).width(Length::Fill),
+                    button(text("✕").size(13))
+                        .style(ui::flat(tk, false))
+                        .padding([2, 8])
+                        .on_press(Message::ToggleSettings),
+                ]
+                .align_y(Alignment::Center),
+                text(self.tr(S::Appearance)).size(12.5).color(tk.text_dim),
+                row![
+                    choice(self.tr(S::ThemeLight), ThemePref::Light),
+                    choice(self.tr(S::ThemeDark), ThemePref::Dark),
+                    choice(self.tr(S::ThemeSystem), ThemePref::Auto),
+                ]
+                .spacing(4),
+                text(self.tr(S::LanguageLabel))
+                    .size(12.5)
+                    .color(tk.text_dim),
+                row![
+                    lang(self.tr(S::LangAuto), LangPref::Auto),
+                    lang("Español", LangPref::Es),
+                    lang("English", LangPref::En),
+                ]
+                .spacing(4),
+            ]
+            .spacing(10),
+        )
+        .padding(16)
+        .width(Length::Fixed(380.0))
+        .style(ui::panel(tk));
+        Some(
+            container(panel)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .padding(iced::Padding::ZERO.top(90))
+                .into(),
+        )
+    }
+
     fn palette_view(&self) -> Option<Element<'_, Message>> {
         let tk = self.tokens;
         let p = self.palette.as_ref()?;
@@ -2043,6 +2222,9 @@ impl Folio {
             .height(Length::Fill)
             .style(ui::page(tk))
             .into()];
+        if let Some(p) = self.settings_view() {
+            layers.push(p);
+        }
         if let Some(p) = self.palette_view() {
             layers.push(p);
         }
@@ -2066,6 +2248,15 @@ impl Folio {
         }
         stack(layers).into()
     }
+}
+
+/// Recorta un nombre largo para que quepa en la pestaña (añade «…»).
+fn shorten(name: &str, max: usize) -> String {
+    if name.chars().count() <= max {
+        return name.to_string();
+    }
+    let keep: String = name.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", keep.trim_end())
 }
 
 /// Bordes invisibles para redimensionar la ventana sin decoraciones.

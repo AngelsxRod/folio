@@ -13,6 +13,7 @@ pub enum Cmd {
     Split,
     Find,
     Theme,
+    Settings,
     Toc,
     Focus,
     ExportHtml,
@@ -40,7 +41,7 @@ pub enum Cmd {
     ZoomReset,
 }
 
-pub const ALL: [Cmd; 34] = [
+pub const ALL: [Cmd; 35] = [
     Cmd::Open,
     Cmd::NewTab,
     Cmd::CloseTab,
@@ -50,6 +51,7 @@ pub const ALL: [Cmd; 34] = [
     Cmd::Split,
     Cmd::Find,
     Cmd::Theme,
+    Cmd::Settings,
     Cmd::Toc,
     Cmd::Focus,
     Cmd::ExportHtml,
@@ -89,6 +91,7 @@ impl Cmd {
             Cmd::Split => S::CmdSplit,
             Cmd::Find => S::CmdFind,
             Cmd::Theme => S::CmdTheme,
+            Cmd::Settings => S::CmdSettings,
             Cmd::Toc => S::CmdToc,
             Cmd::Focus => S::CmdFocus,
             Cmd::ExportHtml => S::CmdExportHtml,
@@ -129,6 +132,7 @@ impl Cmd {
             Cmd::Split => "Ctrl+Shift+E",
             Cmd::Find => "Ctrl+F",
             Cmd::Theme => "Ctrl+D",
+            Cmd::Settings => "Ctrl+,",
             Cmd::Toc => "Ctrl+Shift+O",
             Cmd::Focus => "F11",
             Cmd::PasteImage => "Ctrl+Shift+V",
