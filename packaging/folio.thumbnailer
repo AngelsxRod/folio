@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=folio
+Exec=folio --thumbnail %i %o %s
+MimeType=text/markdown;text/x-markdown;

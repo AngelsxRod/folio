@@ -1,0 +1,45 @@
+# Manifiesto de Flatpak para Folio.
+#
+# Construcción local (necesita flatpak-builder y los runtimes):
+#   flatpak install flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08 \
+#       org.freedesktop.Sdk.Extension.rust-stable//24.08
+#   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+#   flatpak-builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.AngelsxRod.Folio.yml
+#
+# `cargo-sources.json` lo genera https://github.com/flatpak/flatpak-builder-tools (cargo) a partir de Cargo.lock.
+app-id: io.github.AngelsxRod.Folio
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: folio
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Los archivos se abren con el portal (rfd); además se permite leer/escribir en el
+  # directorio personal para que el autoguardado y las imágenes relativas funcionen.
+  - --filesystem=home
+  - --talk-name=org.freedesktop.portal.Desktop
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/folio/cargo
+modules:
+  - name: folio
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --verbose
+      - install -Dm755 target/release/folio /app/bin/folio
+      - install -Dm644 assets/folio.svg /app/share/icons/hicolor/scalable/apps/io.github.AngelsxRod.Folio.svg
+      - sed -e 's/^Icon=folio/Icon=io.github.AngelsxRod.Folio/' -e 's/^StartupWMClass=folio/StartupWMClass=io.github.AngelsxRod.Folio/' packaging/folio.desktop > io.github.AngelsxRod.Folio.desktop
+      - install -Dm644 io.github.AngelsxRod.Folio.desktop /app/share/applications/io.github.AngelsxRod.Folio.desktop
+      - sed -e 's#<launchable type="desktop-id">folio.desktop#<launchable type="desktop-id">io.github.AngelsxRod.Folio.desktop#' packaging/io.github.AngelsxRod.Folio.metainfo.xml > metainfo.xml
+      - install -Dm644 metainfo.xml /app/share/metainfo/io.github.AngelsxRod.Folio.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+      - cargo-sources.json

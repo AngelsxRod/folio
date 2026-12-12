@@ -1,0 +1,194 @@
+//! Paleta de comandos: registro de acciones buscables.
+
+use crate::i18n::{Lang, S};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmd {
+    Open,
+    NewTab,
+    CloseTab,
+    Save,
+    SaveAs,
+    ToggleEdit,
+    Split,
+    Find,
+    Theme,
+    Toc,
+    Focus,
+    ExportHtml,
+    ExportPdf,
+    PasteImage,
+    Undo,
+    Redo,
+    Bold,
+    Italic,
+    Strike,
+    Code,
+    Link,
+    H1,
+    H2,
+    H3,
+    Bullet,
+    Numbered,
+    Task,
+    Quote,
+    Table,
+    AlignTable,
+    Language,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+}
+
+pub const ALL: [Cmd; 34] = [
+    Cmd::Open,
+    Cmd::NewTab,
+    Cmd::CloseTab,
+    Cmd::Save,
+    Cmd::SaveAs,
+    Cmd::ToggleEdit,
+    Cmd::Split,
+    Cmd::Find,
+    Cmd::Theme,
+    Cmd::Toc,
+    Cmd::Focus,
+    Cmd::ExportHtml,
+    Cmd::ExportPdf,
+    Cmd::PasteImage,
+    Cmd::Undo,
+    Cmd::Redo,
+    Cmd::Bold,
+    Cmd::Italic,
+    Cmd::Strike,
+    Cmd::Code,
+    Cmd::Link,
+    Cmd::H1,
+    Cmd::H2,
+    Cmd::H3,
+    Cmd::Bullet,
+    Cmd::Numbered,
+    Cmd::Task,
+    Cmd::Quote,
+    Cmd::Table,
+    Cmd::AlignTable,
+    Cmd::Language,
+    Cmd::ZoomIn,
+    Cmd::ZoomOut,
+    Cmd::ZoomReset,
+];
+
+impl Cmd {
+    pub fn label(self, l: Lang) -> &'static str {
+        match self {
+            Cmd::Open => S::CmdOpen,
+            Cmd::NewTab => S::CmdNewTab,
+            Cmd::CloseTab => S::CmdCloseTab,
+            Cmd::Save => S::CmdSave,
+            Cmd::SaveAs => S::CmdSaveAs,
+            Cmd::ToggleEdit => S::CmdToggleEdit,
+            Cmd::Split => S::CmdSplit,
+            Cmd::Find => S::CmdFind,
+            Cmd::Theme => S::CmdTheme,
+            Cmd::Toc => S::CmdToc,
+            Cmd::Focus => S::CmdFocus,
+            Cmd::ExportHtml => S::CmdExportHtml,
+            Cmd::ExportPdf => S::CmdExportPdf,
+            Cmd::PasteImage => S::CmdPasteImage,
+            Cmd::Undo => S::CmdUndo,
+            Cmd::Redo => S::CmdRedo,
+            Cmd::Bold => S::CmdBold,
+            Cmd::Italic => S::CmdItalic,
+            Cmd::Strike => S::CmdStrike,
+            Cmd::Code => S::CmdCode,
+            Cmd::Link => S::CmdLink,
+            Cmd::H1 => S::CmdH1,
+            Cmd::H2 => S::CmdH2,
+            Cmd::H3 => S::CmdH3,
+            Cmd::Bullet => S::CmdBullet,
+            Cmd::Numbered => S::CmdNumbered,
+            Cmd::Task => S::CmdTask,
+            Cmd::Quote => S::CmdQuote,
+            Cmd::Table => S::CmdTable,
+            Cmd::AlignTable => S::CmdAlignTable,
+            Cmd::Language => S::CmdLanguage,
+            Cmd::ZoomIn => S::CmdZoomIn,
+            Cmd::ZoomOut => S::CmdZoomOut,
+            Cmd::ZoomReset => S::CmdZoomReset,
+        }
+        .get(l)
+    }
+
+    pub fn shortcut(self) -> &'static str {
+        match self {
+            Cmd::Open => "Ctrl+O",
+            Cmd::NewTab => "Ctrl+T",
+            Cmd::CloseTab => "Ctrl+W",
+            Cmd::Save => "Ctrl+S",
+            Cmd::SaveAs => "Ctrl+Shift+S",
+            Cmd::ToggleEdit => "Ctrl+E",
+            Cmd::Split => "Ctrl+Shift+E",
+            Cmd::Find => "Ctrl+F",
+            Cmd::Theme => "Ctrl+D",
+            Cmd::Toc => "Ctrl+Shift+O",
+            Cmd::Focus => "F11",
+            Cmd::PasteImage => "Ctrl+Shift+V",
+            Cmd::Undo => "Ctrl+Z",
+            Cmd::Redo => "Ctrl+Shift+Z",
+            Cmd::Bold => "Ctrl+B",
+            Cmd::Italic => "Ctrl+I",
+            Cmd::Code => "Ctrl+`",
+            Cmd::Link => "Ctrl+K",
+            Cmd::H1 => "Ctrl+1",
+            Cmd::H2 => "Ctrl+2",
+            Cmd::H3 => "Ctrl+3",
+            Cmd::ZoomIn => "Ctrl++",
+            Cmd::ZoomOut => "Ctrl+-",
+            Cmd::ZoomReset => "Ctrl+0",
+            _ => "",
+        }
+    }
+}
+
+/// Coincidencia difusa: las letras de `q` aparecen en orden dentro de `label`.
+pub fn fuzzy(q: &str, label: &str) -> bool {
+    let label = label.to_lowercase();
+    let mut it = label.chars();
+    q.to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .all(|c| it.any(|x| x == c))
+}
+
+pub fn filter(q: &str, l: Lang) -> Vec<Cmd> {
+    ALL.iter()
+        .copied()
+        .filter(|c| fuzzy(q, c.label(l)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consulta_vacia_lista_todo() {
+        assert_eq!(filter("", Lang::Es).len(), ALL.len());
+    }
+
+    #[test]
+    fn busqueda_difusa() {
+        assert!(filter("neg", Lang::Es).contains(&Cmd::Bold));
+        assert!(filter("bld", Lang::En).contains(&Cmd::Bold));
+        assert!(filter("export pdf", Lang::En).contains(&Cmd::ExportPdf));
+        assert!(!filter("export pdf", Lang::En).contains(&Cmd::ExportHtml));
+        assert!(filter("zzzz", Lang::Es).is_empty());
+    }
+
+    #[test]
+    fn todos_tienen_etiqueta_en_ambos_idiomas() {
+        for c in ALL {
+            assert!(!c.label(Lang::Es).is_empty());
+            assert!(!c.label(Lang::En).is_empty());
+        }
+    }
+}

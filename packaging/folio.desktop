@@ -1,9 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Folio
-Comment=Visor de Markdown
+GenericName=Markdown editor
+GenericName[es]=Editor de Markdown
+Comment=Read and edit Markdown files
+Comment[es]=Lee y edita archivos Markdown
 Exec=folio %F
 Icon=folio
 Terminal=false
-Categories=Utility;TextTools;Viewer;
+Categories=Utility;TextEditor;
 MimeType=text/markdown;text/x-markdown;
+Keywords=markdown;editor;viewer;notes;md;
+StartupWMClass=folio

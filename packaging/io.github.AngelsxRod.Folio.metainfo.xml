@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.AngelsxRod.Folio</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Folio</name>
+  <summary>Native Markdown viewer and editor</summary>
+  <summary xml:lang="es">Visor y editor de Markdown nativo</summary>
+  <description>
+    <p>Folio is a fast, native Markdown viewer and editor with its own minimal design, light and dark themes, tabs, live preview, find and replace, table of contents, autosave with conflict protection, and HTML/PDF export.</p>
+    <p xml:lang="es">Folio es un visor y editor de Markdown rápido y nativo, con diseño propio y minimalista, temas claro y oscuro, pestañas, vista previa en vivo, búsqueda y reemplazo, índice, autoguardado con protección ante conflictos y exportación a HTML y PDF.</p>
+  </description>
+  <launchable type="desktop-id">folio.desktop</launchable>
+  <url type="homepage">https://github.com/AngelsxRod/folio</url>
+  <url type="bugtracker">https://github.com/AngelsxRod/folio/issues</url>
+  <provides>
+    <binary>folio</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.0" date="2026-12-11"/>
+  </releases>
+</component>

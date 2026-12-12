@@ -1,16 +1,39 @@
 [package]
 name = "folio"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Visor de Markdown nativo para Linux"
+description = "Visor y editor de Markdown nativo para Linux"
 license = "MIT"
 
 [dependencies]
+directories = "6.0.0"
 iced = { version = "0.14.0", features = ["markdown", "highlighter", "image", "svg", "tokio", "advanced"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 notify = "9.0.0"
+printpdf = { version = "0.13.1", default-features = false }
+pulldown-cmark = "0.13"
 rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
+similar = "3.2.1"
 tokio = { version = "1", features = ["time"] }
+toml = "1.2.3"
+
+[package.metadata.deb]
+maintainer = "AngelsxRod"
+copyright = "2026, AngelsxRod"
+license-file = ["LICENSE", "0"]
+extended-description = "Visor y editor de Markdown nativo, rápido y minimalista, con temas claro y oscuro, pestañas, vista previa en vivo, búsqueda y reemplazo, autoguardado y exportación a HTML y PDF."
+section = "editors"
+priority = "optional"
+depends = "$auto, libxkbcommon0, libwayland-client0, libvulkan1 | libgl1"
+assets = [
+    ["target/release/folio", "usr/bin/", "755"],
+    ["packaging/folio.desktop", "usr/share/applications/", "644"],
+    ["packaging/folio.thumbnailer", "usr/share/thumbnailers/", "644"],
+    ["packaging/io.github.AngelsxRod.Folio.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["assets/folio.svg", "usr/share/icons/hicolor/scalable/apps/folio.svg", "644"],
+    ["README.md", "usr/share/doc/folio/README.md", "644"],
+]
 
 [profile.release]
 lto = true

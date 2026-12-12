@@ -26,7 +26,11 @@ pub fn watch(path: &Path) -> impl Stream<Item = ()> {
             return std::future::pending().await;
         };
         let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let dir = if dir.as_os_str().is_empty() { PathBuf::from(".") } else { dir };
+        let dir = if dir.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            dir
+        };
         if watcher.watch(&dir, RecursiveMode::NonRecursive).is_err() {
             return std::future::pending().await;
         }

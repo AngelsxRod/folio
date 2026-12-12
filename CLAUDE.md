@@ -1,10 +1,12 @@
 # Folio
 
-Visor de Markdown nativo para Linux en Rust.
+Visor y editor de Markdown nativo para Linux en Rust.
 
-- UI: `iced` (diseño propio, NO estilo GNOME/libadwaita). Sin WebView ni Electron.
-- Alcance y decisiones: ver `docs/PLAN.md`.
+- UI: `iced` 0.14 (diseño propio, NO estilo GNOME/libadwaita). Sin WebView ni Electron.
+- Alcance y decisiones: ver `docs/PLAN.md` (incluye el estado de las fases y las desviaciones).
 - Responde siempre en español.
-- Dependencias previstas: iced, pulldown-cmark, syntect, rfd, notify, directories, serde, toml.
-- Rust 1.100 instalado con rustup (`~/.cargo/bin`). Dependencias ya añadidas en Cargo.toml (iced 0.14 con markdown+highlighter, pulldown-cmark, syntect, rfd, notify, directories, serde, toml) y ya compiladas en `target/`.
-- Estado: solo stubs en `src/`. Falta todo el desarrollo (ver `docs/PLAN.md`).
+- Rust 1.100 con rustup (`~/.cargo/bin`).
+- Estado: v0.2.0 con visor + editor, pestañas, autoguardado con protección de conflictos, exportación, empaquetado. Ver `README.md`.
+- Comprobación habitual: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` y `cargo build --release`.
+- Pruebas en ventana sin tocar el escritorio: Xvfb + `ICED_BACKEND=tiny-skia` (wgpu no presenta sin DRI3) y `WINIT_UNIX_BACKEND=x11`; el foco de teclado hay que fijarlo a mano porque no hay gestor de ventanas.
+- iced 0.14: `text_editor` no trae deshacer, ni scroll externo, ni accesibilidad; `markdown::Content::parse` reparsea todo (por eso hay refresco asíncrono para documentos grandes).

@@ -1,0 +1,33 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-22.04   # glibc antiguo: el binario corre en más distribuciones
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev
+      - run: cargo test
+      - run: cargo build --release
+      - name: Paquete .deb
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build
+      - name: AppImage
+        run: packaging/build-appimage.sh
+      - name: Binario comprimido
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          tar -C target/release -czf "dist/folio-$VERSION-linux-x86_64.tar.gz" folio
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.AppImage
+            dist/*.tar.gz
+            target/debian/*.deb
+          generate_release_notes: true

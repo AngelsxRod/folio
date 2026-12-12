@@ -1,0 +1,220 @@
+//! Cadenas de la interfaz en español e inglés.
+
+use crate::config::LangPref;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Es,
+    En,
+}
+
+impl Lang {
+    pub fn resolve(pref: LangPref) -> Lang {
+        match pref {
+            LangPref::Es => Lang::Es,
+            LangPref::En => Lang::En,
+            LangPref::Auto => {
+                let v = ["LC_ALL", "LC_MESSAGES", "LANG"]
+                    .iter()
+                    .find_map(|k| std::env::var(k).ok().filter(|s| !s.is_empty()))
+                    .unwrap_or_default()
+                    .to_lowercase();
+                if v.starts_with("es") {
+                    Lang::Es
+                } else {
+                    Lang::En
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum S {
+    Welcome,
+    Untitled,
+    Recovered,
+    Read,
+    Edit,
+    Split,
+    Words,
+    Chars,
+    Minutes,
+    Saved,
+    Saving,
+    Unsaved,
+    Find,
+    Replace,
+    ReplaceAll,
+    MatchCase,
+    NoMatches,
+    ConflictTitle,
+    ConflictReload,
+    ConflictKeep,
+    ConflictDiff,
+    ConflictHideDiff,
+    Metadata,
+    Contents,
+    Recent,
+    NoRecent,
+    PaletteHint,
+    NoResults,
+    SaveFailed,
+    ExportedHtml,
+    ExportedPdf,
+    ExportFailed,
+    ImagePasted,
+    ImageFailed,
+    // Comandos
+    CmdOpen,
+    CmdNewTab,
+    CmdCloseTab,
+    CmdSave,
+    CmdSaveAs,
+    CmdToggleEdit,
+    CmdSplit,
+    CmdFind,
+    CmdTheme,
+    CmdToc,
+    CmdFocus,
+    CmdExportHtml,
+    CmdExportPdf,
+    CmdPasteImage,
+    CmdUndo,
+    CmdRedo,
+    CmdBold,
+    CmdItalic,
+    CmdStrike,
+    CmdCode,
+    CmdLink,
+    CmdH1,
+    CmdH2,
+    CmdH3,
+    CmdBullet,
+    CmdNumbered,
+    CmdTask,
+    CmdQuote,
+    CmdTable,
+    CmdAlignTable,
+    CmdLanguage,
+    CmdZoomIn,
+    CmdZoomOut,
+    CmdZoomReset,
+}
+
+impl S {
+    pub fn get(self, l: Lang) -> &'static str {
+        use Lang::*;
+        use S::*;
+        macro_rules! t {
+            ($es:expr, $en:expr) => {
+                match l {
+                    Es => $es,
+                    En => $en,
+                }
+            };
+        }
+        match self {
+            Welcome => t!(
+                "Abre un archivo .md con Ctrl+O o arrástralo aquí",
+                "Open a .md file with Ctrl+O or drop it here"
+            ),
+            Untitled => t!("Sin título", "Untitled"),
+            Recovered => t!("Recuperado", "Recovered"),
+            Read => t!("Lectura", "Read"),
+            Edit => t!("Edición", "Edit"),
+            Split => t!("Dividida", "Split"),
+            Words => t!("palabras", "words"),
+            Chars => t!("caracteres", "characters"),
+            Minutes => t!("min de lectura", "min read"),
+            Saved => t!("Guardado", "Saved"),
+            Saving => t!("Guardando…", "Saving…"),
+            Unsaved => t!("Sin guardar", "Unsaved"),
+            Find => t!("Buscar", "Find"),
+            Replace => t!("Reemplazar", "Replace"),
+            ReplaceAll => t!("Todo", "All"),
+            MatchCase => t!("Aa", "Aa"),
+            NoMatches => t!("Sin resultados", "No matches"),
+            ConflictTitle => t!(
+                "El archivo cambió en disco mientras lo editabas.",
+                "The file changed on disk while you were editing."
+            ),
+            ConflictReload => t!("Recargar (descarta los míos)", "Reload (discard mine)"),
+            ConflictKeep => t!("Conservar los míos", "Keep mine"),
+            ConflictDiff => t!("Ver diferencias", "Show differences"),
+            ConflictHideDiff => t!("Ocultar diferencias", "Hide differences"),
+            Metadata => t!("Metadatos", "Metadata"),
+            Contents => t!("Índice", "Contents"),
+            Recent => t!("Recientes", "Recent"),
+            NoRecent => t!("Sin archivos recientes", "No recent files"),
+            PaletteHint => t!("Escribe un comando…", "Type a command…"),
+            NoResults => t!("Sin resultados", "No results"),
+            SaveFailed => t!("No se pudo guardar", "Could not save"),
+            ExportedHtml => t!("HTML exportado", "HTML exported"),
+            ExportedPdf => t!("PDF exportado", "PDF exported"),
+            ExportFailed => t!("Error al exportar", "Export failed"),
+            ImagePasted => t!("Imagen pegada", "Image pasted"),
+            ImageFailed => t!(
+                "No hay imagen en el portapapeles (necesita wl-paste o xclip)",
+                "No image in clipboard (needs wl-paste or xclip)"
+            ),
+            CmdOpen => t!("Abrir archivo…", "Open file…"),
+            CmdNewTab => t!("Nueva pestaña", "New tab"),
+            CmdCloseTab => t!("Cerrar pestaña", "Close tab"),
+            CmdSave => t!("Guardar", "Save"),
+            CmdSaveAs => t!("Guardar como…", "Save as…"),
+            CmdToggleEdit => t!("Alternar lectura/edición", "Toggle read/edit"),
+            CmdSplit => t!("Vista dividida", "Split view"),
+            CmdFind => t!("Buscar y reemplazar", "Find and replace"),
+            CmdTheme => t!("Cambiar tema claro/oscuro", "Toggle light/dark theme"),
+            CmdToc => t!("Mostrar/ocultar índice", "Toggle contents"),
+            CmdFocus => t!("Modo sin distracciones", "Distraction-free mode"),
+            CmdExportHtml => t!("Exportar a HTML…", "Export to HTML…"),
+            CmdExportPdf => t!("Exportar a PDF…", "Export to PDF…"),
+            CmdPasteImage => t!(
+                "Pegar imagen del portapapeles",
+                "Paste image from clipboard"
+            ),
+            CmdUndo => t!("Deshacer", "Undo"),
+            CmdRedo => t!("Rehacer", "Redo"),
+            CmdBold => t!("Negrita", "Bold"),
+            CmdItalic => t!("Cursiva", "Italic"),
+            CmdStrike => t!("Tachado", "Strikethrough"),
+            CmdCode => t!("Código en línea", "Inline code"),
+            CmdLink => t!("Enlace", "Link"),
+            CmdH1 => t!("Encabezado 1", "Heading 1"),
+            CmdH2 => t!("Encabezado 2", "Heading 2"),
+            CmdH3 => t!("Encabezado 3", "Heading 3"),
+            CmdBullet => t!("Lista de viñetas", "Bullet list"),
+            CmdNumbered => t!("Lista numerada", "Numbered list"),
+            CmdTask => t!("Lista de tareas", "Task list"),
+            CmdQuote => t!("Cita", "Quote"),
+            CmdTable => t!("Insertar tabla", "Insert table"),
+            CmdAlignTable => t!("Alinear tabla", "Align table"),
+            CmdLanguage => t!("Cambiar idioma (es/en)", "Switch language (es/en)"),
+            CmdZoomIn => t!("Acercar", "Zoom in"),
+            CmdZoomOut => t!("Alejar", "Zoom out"),
+            CmdZoomReset => t!("Zoom 100%", "Reset zoom"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn todas_las_cadenas_existen_en_ambos_idiomas() {
+        for s in [S::Welcome, S::CmdZoomReset, S::ConflictKeep] {
+            assert!(!s.get(Lang::Es).is_empty());
+            assert!(!s.get(Lang::En).is_empty());
+            assert_ne!(s.get(Lang::Es), s.get(Lang::En));
+        }
+    }
+
+    #[test]
+    fn preferencia_explicita() {
+        assert_eq!(Lang::resolve(LangPref::Es), Lang::Es);
+        assert_eq!(Lang::resolve(LangPref::En), Lang::En);
+    }
+}

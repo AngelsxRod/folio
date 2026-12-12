@@ -44,3 +44,41 @@ Empieza con un MVP que compile y muestre un `.md` de ejemplo; luego itera en el 
 - Editar y guardar el `.md` actualiza la vista.
 - Comprobar tema claro/oscuro, zoom y arrastrar y soltar.
 - `cargo clippy` y `cargo build --release` sin errores.
+
+---
+
+# Evolución a visor + editor (v0.2.0)
+
+Estado: **implementadas las fases 0–7**. Decisiones tomadas con el usuario: archivos sueltos con pestañas (sin vault), editor de texto Markdown con vista previa (no WYSIWYG), abre en lectura y `Ctrl+E` edita, diseño neutro tipo IDE con claro/oscuro, autoguardado siempre (~1 s) con protección ante conflictos, teclado primero + paleta de comandos, es/en.
+
+| Fase | Contenido | Estado |
+| --- | --- | --- |
+| 0 | `Vec<Document>`, CI en GitHub Actions | hecha |
+| 1 | Modos lectura/edición/dividida, historial, guardar, autoguardado atómico, resaltado Markdown | hecha |
+| 2 | Cambios externos (hash), banner con 3 opciones y diff, recuperación, copia `.bak`, confirmación al cerrar | hecha |
+| 3 | Pestañas, buscar/reemplazar, atajos de formato, continuación de listas, paleta | hecha |
+| 4 | Tokens claro/oscuro, fuentes embebidas, transiciones suaves, ajustes TOML | hecha |
+| 5 | Índice, modo sin distracciones, contadores, frontmatter, pegar imágenes, tablas, sesión y recientes | hecha |
+| 6 | Exportar HTML y PDF, Mermaid opcional (`mmdc`) | hecha (ver desviaciones) |
+| 7 | i18n es/en, icono, `.desktop`, `.deb`, AppImage, Flatpak, miniaturas, instancia única, release | hecha (ver desviaciones) |
+
+## Desviaciones respecto al plan aprobado
+
+- **Resaltado**: no se usó `syntect`/`two-face`; hay un resaltador Markdown propio (`src/highlight.rs`). Es más ligero y no añade dependencias.
+- **Módulos**: `session.rs` vive en `config.rs`; `editor.rs`, `conflict.rs`, `tabs.rs`, `toc.rs` y `anim.rs` se integraron en `app.rs`, `document.rs`, `markdown_text.rs` y `theme.rs`. Se añadieron `ui.rs`, `diagram.rs`, `clipboard.rs`, `thumbnail.rs` e `instance.rs`.
+- **PDF**: `printpdf` sin la función HTML, con fuentes estándar de PDF (Latin-1) y maquetación propia; no incluye imágenes.
+- **Mermaid/LaTeX**: Mermaid solo con `mmdc` instalado; LaTeX no se renderiza.
+- **Búsqueda**: texto literal, sin regex.
+- **Miniaturas**: dibujan la estructura del documento, no el texto (no hay rasterizador de texto fuera de iced).
+- **Rendimiento con documentos grandes**: el editor se crea solo al editar y la vista previa se recalcula en un hilo aparte a partir de 300 KB (2 MB: primer fotograma ~100 ms).
+
+## Verificado
+
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (más de 85 tests) y `cargo build --release` limpios; binario ~24 MB.
+- En ventana real (X11 virtual con `tiny-skia`): lectura, edición, dividida, tema claro y oscuro, escritura con autoguardado, deshacer/rehacer, negrita, paleta, búsqueda, índice, conflicto con cambio externo (no sobrescribe), pestañas, confirmación al cerrar, recuperación y sesión, instancia única, `.deb`, estructura del AppDir y miniatura.
+
+## Sin verificar
+
+- **Wayland nativo, HiDPI fraccional e IME**: no se probaron.
+- **AppImage** (no se descargó `appimagetool`), **Flatpak** (manifiesto sin construir) y la **CI/release** en GitHub: sin ejecutar.
+- **Mermaid** con `mmdc` real y **pegar imágenes** con un portapapeles real.
