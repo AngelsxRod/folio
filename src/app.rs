@@ -56,7 +56,7 @@ pub fn run() -> iced::Result {
             min_size: Some(iced::Size::new(460.0, 340.0)),
             decorations: false,
             platform_specific: window::settings::PlatformSpecific {
-                application_id: "folio".into(),
+                application_id: application_id(std::env::var("FLATPAK_ID").ok()),
                 ..Default::default()
             },
             ..Default::default()
@@ -65,6 +65,14 @@ pub fn run() -> iced::Result {
         app = app.font(f);
     }
     app.run()
+}
+
+/// Identificador de la ventana (clase en X11, `app_id` en Wayland). Dentro de un Flatpak
+/// tiene que coincidir con el id de la app para que el escritorio la asocie a su `.desktop`.
+fn application_id(flatpak_id: Option<String>) -> String {
+    flatpak_id
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| "folio".into())
 }
 
 /// Resultado de un refresco en segundo plano (envuelto para poder clonar el mensaje).
@@ -2328,4 +2336,19 @@ fn resize_borders<'a>() -> Element<'a, Message> {
         ),
     ];
     column![top, mid, bottom].into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::application_id;
+
+    #[test]
+    fn application_id_usa_el_id_de_flatpak() {
+        assert_eq!(application_id(None), "folio");
+        assert_eq!(application_id(Some(String::new())), "folio");
+        assert_eq!(
+            application_id(Some("io.github.AngelsxRod.Folio".into())),
+            "io.github.AngelsxRod.Folio"
+        );
+    }
 }
