@@ -1,15 +1,15 @@
 # Manifiesto de Flatpak para Folio.
 #
 # Construcción local (necesita flatpak-builder y los runtimes):
-#   flatpak install flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08 \
-#       org.freedesktop.Sdk.Extension.rust-stable//24.08
+#   flatpak install flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 \
+#       org.freedesktop.Sdk.Extension.rust-stable//25.08
 #   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
 #   flatpak-builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.AngelsxRod.Folio.yml
 #
 # `cargo-sources.json` lo genera https://github.com/flatpak/flatpak-builder-tools (cargo) a partir de Cargo.lock.
 app-id: io.github.AngelsxRod.Folio
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
@@ -42,4 +42,9 @@ modules:
     sources:
       - type: dir
         path: ../..
+        skip:
+          - target
+          - dist
+          - build-flatpak
+          - .flatpak-builder
       - cargo-sources.json

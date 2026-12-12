@@ -77,8 +77,15 @@ Estado: **implementadas las fases 0–7**. Decisiones tomadas con el usuario: ar
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (más de 85 tests) y `cargo build --release` limpios; binario ~24 MB.
 - En ventana real (X11 virtual con `tiny-skia`): lectura, edición, dividida, tema claro y oscuro, escritura con autoguardado, deshacer/rehacer, negrita, paleta, búsqueda, índice, conflicto con cambio externo (no sobrescribe), pestañas, confirmación al cerrar, recuperación y sesión, instancia única, `.deb`, estructura del AppDir y miniatura.
 
+## Verificado después (diciembre de 2026)
+
+- **AppImage**: `packaging/build-appimage.sh` genera `Folio-0.2.0-x86_64.AppImage` (~11 MB), que arranca por FUSE (sin `libfuse2`) y abre documentos. Una AppImage compilada en local exige el glibc del equipo; la del release se compila en Ubuntu 22.04 para que funcione en más distribuciones.
+- **Flatpak**: el manifiesto se construye con el runtime 25.08 y `cargo-sources.json` (generado con `flatpak-cargo-generator.py`), se instala y abre documentos. Con el `flatpak-builder` de Flathub hace falta `--disable-rofiles-fuse`. Dentro del Flatpak la ventana usa `FLATPAK_ID` como identificador para asociarse a su `.desktop`.
+- **CI** en GitHub Actions: pasa en `main`.
+
 ## Sin verificar
 
 - **Wayland nativo, HiDPI fraccional e IME**: no se probaron.
-- **AppImage** (no se descargó `appimagetool`), **Flatpak** (manifiesto sin construir) y la **CI/release** en GitHub: sin ejecutar.
+- **Workflow de release** (se lanza al publicar una etiqueta `v*`): sin ejecutar.
+- **Flatpak**: el portal de archivos y Wayland dentro del sandbox. Mermaid (`mmdc`) y pegar imágenes (`wl-paste`/`xclip`) no funcionan dentro del Flatpak porque esos programas no van incluidos.
 - **Mermaid** con `mmdc` real y **pegar imágenes** con un portapapeles real.

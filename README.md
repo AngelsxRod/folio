@@ -4,7 +4,7 @@ Visor y editor de Markdown **nativo** para Linux, escrito en Rust. Sin Electron,
 
 Abre un `.md` y lo lees; pulsa `Ctrl+E` y lo editas, con vista previa en vivo si quieres. Diseño propio, minimalista y rápido, con temas claro y oscuro de primera clase.
 
-![Folio en modo claro](docs/captura-claro.png)
+![Folio en modo lectura, tema claro](docs/capturas/01-lectura-claro.png)
 
 ## Características
 
@@ -31,6 +31,16 @@ Abre un `.md` y lo lees; pulsa `Ctrl+E` y lo editas, con vista previa en vivo si
 - Exportar a **HTML** autocontenido y a **PDF**.
 - Temas claro y oscuro (siguen al sistema o se fijan), transiciones suaves, tipografías embebidas (Inter y JetBrains Mono).
 - Interfaz en español e inglés.
+
+## Capturas
+
+| Claro | Oscuro |
+| --- | --- |
+| ![Lectura en modo claro](docs/capturas/01-lectura-claro.png) | ![Lectura en modo oscuro](docs/capturas/02-lectura-oscuro.png) |
+| ![Vista dividida en modo claro](docs/capturas/04-dividida-claro.png) | ![Vista dividida en modo oscuro](docs/capturas/03-dividida-oscuro.png) |
+| ![Código y tabla en modo claro](docs/capturas/08-codigo-y-tabla-claro.png) | ![Código y tabla en modo oscuro](docs/capturas/09-codigo-y-tabla-oscuro.png) |
+| ![Menú de ajustes en modo claro](docs/capturas/07-ajustes-claro.png) | ![Índice lateral en modo oscuro](docs/capturas/05-indice-oscuro.png) |
+|  | ![Paleta de comandos en modo oscuro](docs/capturas/06-paleta-oscuro.png) |
 
 ## Atajos
 
