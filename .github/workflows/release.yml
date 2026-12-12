@@ -27,7 +27,7 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           files: |
-            dist/*.AppImage
+            dist/Folio-*.AppImage
             dist/*.tar.gz
             target/debian/*.deb
           generate_release_notes: true
