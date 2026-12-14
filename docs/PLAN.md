@@ -89,3 +89,25 @@ Estado: **implementadas las fases 0–7**. Decisiones tomadas con el usuario: ar
 - **Workflow de release** (se lanza al publicar una etiqueta `v*`): sin ejecutar.
 - **Flatpak**: el portal de archivos y Wayland dentro del sandbox. Mermaid (`mmdc`) y pegar imágenes (`wl-paste`/`xclip`) no funcionan dentro del Flatpak porque esos programas no van incluidos.
 - **Mermaid** con `mmdc` real y **pegar imágenes** con un portapapeles real.
+
+# Soporte nativo para macOS (diciembre de 2026)
+
+Folio compila y corre en macOS con el mismo código; lo específico de la plataforma vive en `src/macos.rs` (bajo `cfg(target_os = "macos")`) y en `packaging/macos/`.
+
+- **Ventana**: decoraciones del sistema con barra de título transparente y contenido a pantalla completa (`fullsize_content_view`). La barra propia deja hueco a los semáforos y centra el título; sin bordes de redimensionado propios. En Linux sigue la decoración propia.
+- **Cierre**: `exit_on_close_request: false` y `window::close_requests()` → `try_quit` en ambas plataformas (antes Alt+F4 en Linux cerraba sin pasar por la confirmación).
+- **Menús**: barra de menús nativa construida con `objc2-app-kit`, que sustituye la de winit al terminar el arranque. Sus acciones son los mismos `Cmd` de la paleta y llegan a iced por un canal (`macos::events`). Cortar/copiar/pegar/seleccionar todo reenvían la pulsación ⌘ a la vista de winit para que las resuelva el widget enfocado. Se reconstruye al cambiar de idioma.
+- **Atajos**: `Modifiers::command()` (⌘ en Mac, Ctrl en Linux). La paleta muestra la notación de Mac (`palette::to_mac`).
+- **Finder**: winit no deja sustituir su delegado de `NSApplication`, así que se instala un manejador de Apple Events (`odoc` y `quit`) en `NSApplicationWillFinishLaunchingNotification`, como recomienda Apple. `Info.plist` declara `net.daringfireball.markdown` (rango *Default*) y texto plano (*Alternate*).
+- **Sistema**: tema por `NSApp.effectiveAppearance`, idioma por `AppleLanguages` cuando no hay variables de locale, imágenes del portapapeles con `NSPasteboard` (PNG, o TIFF convertido) y enlaces con `NSWorkspace`.
+- **Empaquetado**: `packaging/macos/build-app.sh` arma `Folio.app` y `.dmg` (opcionalmente universal) con firma ad hoc o Developer ID. CI y release tienen un job en `macos-latest`.
+
+## Verificado en macOS (Apple Silicon, macOS 27)
+
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (también con `--target x86_64-unknown-linux-gnu`), `cargo test` y `build-app.sh` (normal y `--universal`) limpios.
+- `open -a Folio.app archivo.md` abre el documento (Apple Event `odoc`); con la app abierta, un segundo archivo llega como pestaña; `osascript … to quit` pasa por `try_quit` y guarda la sesión.
+
+## Sin verificar en macOS
+
+- Aspecto en pantalla (semáforos, título, menús), atajos y copiar/pegar del menú: no se pudo capturar la ventana porque faltaba el permiso de grabación de pantalla.
+- Intel (el binario universal se compila pero no se ejecutó en una Mac Intel), macOS 11–14, notarización.

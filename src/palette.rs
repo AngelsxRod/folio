@@ -121,7 +121,17 @@ impl Cmd {
         .get(l)
     }
 
-    pub fn shortcut(self) -> &'static str {
+    /// Atajo tal como se muestra en la plataforma actual («Ctrl+S» o «⌘S»).
+    pub fn shortcut(self) -> String {
+        let s = self.shortcut_linux();
+        if cfg!(target_os = "macos") {
+            to_mac(s)
+        } else {
+            s.to_string()
+        }
+    }
+
+    fn shortcut_linux(self) -> &'static str {
         match self {
             Cmd::Open => "Ctrl+O",
             Cmd::NewTab => "Ctrl+T",
@@ -151,6 +161,39 @@ impl Cmd {
             _ => "",
         }
     }
+}
+
+/// Traduce un atajo de Linux a la notación de macOS: Ctrl pasa a ⌘ (la app usa la
+/// tecla «command» de cada sistema) y los modificadores van como símbolos, en el orden
+/// de Apple. El modo sin distracciones usa ⌃⌘F, el atajo de pantalla completa de macOS.
+pub fn to_mac(s: &str) -> String {
+    if s.is_empty() {
+        return String::new();
+    }
+    if s == "F11" {
+        return "⌃⌘F".into();
+    }
+    let (mut ctrl, mut shift, mut rest) = (false, false, s);
+    loop {
+        if let Some(r) = rest.strip_prefix("Ctrl+") {
+            ctrl = true;
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix("Shift+") {
+            shift = true;
+            rest = r;
+        } else {
+            break;
+        }
+    }
+    let mut out = String::new();
+    if shift {
+        out.push('⇧');
+    }
+    if ctrl {
+        out.push('⌘');
+    }
+    out.push_str(&rest.to_uppercase());
+    out
 }
 
 /// Coincidencia difusa: las letras de `q` aparecen en orden dentro de `label`.
@@ -186,6 +229,16 @@ mod tests {
         assert!(filter("export pdf", Lang::En).contains(&Cmd::ExportPdf));
         assert!(!filter("export pdf", Lang::En).contains(&Cmd::ExportHtml));
         assert!(filter("zzzz", Lang::Es).is_empty());
+    }
+
+    #[test]
+    fn atajos_en_notacion_de_macos() {
+        assert_eq!(to_mac("Ctrl+S"), "⌘S");
+        assert_eq!(to_mac("Ctrl+Shift+S"), "⇧⌘S");
+        assert_eq!(to_mac("Ctrl++"), "⌘+");
+        assert_eq!(to_mac("Ctrl+,"), "⌘,");
+        assert_eq!(to_mac("F11"), "⌃⌘F");
+        assert_eq!(to_mac(""), "");
     }
 
     #[test]

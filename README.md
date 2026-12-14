@@ -1,8 +1,8 @@
 # Folio
 
-Visor y editor de Markdown **nativo** para Linux, escrito en Rust. Sin Electron, sin WebView, sin GTK/libadwaita: la interfaz está hecha con [iced](https://iced.rs) y se renderiza con la GPU.
+Visor y editor de Markdown **nativo** para Linux y macOS, escrito en Rust. Sin Electron, sin WebView, sin GTK/libadwaita: la interfaz está hecha con [iced](https://iced.rs) y se renderiza con la GPU (Vulkan/OpenGL en Linux, Metal en macOS).
 
-Abre un `.md` y lo lees; pulsa `Ctrl+E` y lo editas, con vista previa en vivo si quieres. Diseño propio, minimalista y rápido, con temas claro y oscuro de primera clase.
+Abre un `.md` y lo lees; pulsa `Ctrl+E` (`⌘E` en Mac) y lo editas, con vista previa en vivo si quieres. Diseño propio, minimalista y rápido, con temas claro y oscuro de primera clase.
 
 ![Folio en modo lectura, tema claro](docs/capturas/01-lectura-claro.png)
 
@@ -17,13 +17,13 @@ Abre un `.md` y lo lees; pulsa `Ctrl+E` y lo editas, con vista previa en vivo si
 **Edición**
 - Editor con resaltado de sintaxis Markdown, en modo *Lectura*, *Edición* o *Dividida* (editor + vista previa con scroll sincronizado de forma aproximada).
 - Deshacer/rehacer, buscar y reemplazar, atajos de formato (negrita, cursiva, enlace, código, encabezados, listas, tareas, citas), continuación automática de listas con `Enter`, tablas (insertar y alinear).
-- Pegar imágenes del portapapeles (`Ctrl+Shift+V`; usa `wl-paste` o `xclip`): se guardan en `assets/` junto al documento.
+- Pegar imágenes del portapapeles (`Ctrl+Shift+V`; en Linux usa `wl-paste` o `xclip`, en macOS el portapapeles del sistema): se guardan en `assets/` junto al documento.
 - Paleta de comandos (`Ctrl+Shift+P`) con todas las acciones.
 
 **Datos seguros**
 - **Autoguardado** ~1 s después de dejar de teclear, con escritura atómica (temporal + renombrado).
 - **Nunca pisa cambios externos**: si el archivo cambia en disco mientras tienes cambios propios, aparece un aviso con *Recargar*, *Conservar los míos* y *Ver diferencias*.
-- Copia de la versión original antes de la primera escritura y copias de recuperación (documentos sin título o en conflicto) en `~/.local/state/folio/`.
+- Copia de la versión original antes de la primera escritura y copias de recuperación (documentos sin título o en conflicto) en `~/.local/state/folio/` (macOS: `~/Library/Application Support/folio/`).
 - Recarga en vivo cuando otro programa modifica el archivo y no tienes cambios propios.
 
 **Escritorio**
@@ -31,6 +31,14 @@ Abre un `.md` y lo lees; pulsa `Ctrl+E` y lo editas, con vista previa en vivo si
 - Exportar a **HTML** autocontenido y a **PDF**.
 - Temas claro y oscuro (siguen al sistema o se fijan), transiciones suaves, tipografías embebidas (Inter y JetBrains Mono).
 - Interfaz en español e inglés.
+
+**macOS**
+- Ventana con los controles del sistema (semáforos, pantalla completa, redimensionado y sombra nativos) y barra de título integrada.
+- Barra de menús nativa (Folio, Archivo, Edición, Formato, Visualización, Ventana) en el idioma de la app, con Servicios, Ocultar y la lista de ventanas.
+- Atajos con `⌘`; la paleta muestra la notación de Mac (`⇧⌘S`).
+- Doble clic en un `.md` desde Finder, «Abrir con» y arrastrar al icono del Dock abren el documento como pestaña. «Salir» desde el Dock o al cerrar sesión guarda la sesión como `⌘Q`.
+- Sigue el modo claro/oscuro y el idioma preferido del sistema; enlaces y archivos se abren con la app predeterminada.
+- `Folio.app` con icono propio y `.dmg` universal (Apple Silicon + Intel), macOS 11 o posterior.
 
 ## Capturas
 
@@ -61,11 +69,13 @@ Abre un `.md` y lo lees; pulsa `Ctrl+E` y lo editas, con vista previa en vivo si
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom |
 | `F11` | Modo sin distracciones |
 
+En macOS los mismos atajos usan `⌘` en lugar de `Ctrl` (`⌘O`, `⇧⌘S`…), el modo sin distracciones es `⌃⌘F` y las pestañas también cambian con `⇧⌘[` / `⇧⌘]`. Todo está además en la barra de menús.
+
 Listas, tablas, cita, tachado, exportación y cambio de idioma están en la paleta de comandos.
 
 ## Configuración
 
-`~/.config/folio/config.toml` (todas las claves son opcionales):
+`~/.config/folio/config.toml` en Linux o `~/Library/Application Support/folio/config.toml` en macOS (todas las claves son opcionales):
 
 ```toml
 theme = "auto"          # auto | light | dark
@@ -99,6 +109,20 @@ xdg-mime default folio.desktop text/markdown
 
 El manifiesto de Flatpak está en `packaging/flatpak/` (ver las instrucciones en el propio archivo).
 
+### macOS
+
+Descarga `Folio-<versión>-macos-universal.dmg` desde Releases y arrastra Folio a Aplicaciones. Va firmado ad hoc, no con un Developer ID de Apple: la primera vez ábrelo con clic derecho → **Abrir** (o desde *Ajustes del Sistema → Privacidad y seguridad*).
+
+Para compilarlo (necesita Rust y las Command Line Tools de Xcode):
+
+```sh
+packaging/macos/build-app.sh               # dist/Folio.app y .dmg para esta Mac
+packaging/macos/build-app.sh --universal   # Apple Silicon + Intel
+cp -R dist/Folio.app /Applications/
+```
+
+Con `SIGN_IDENTITY="Developer ID Application: …"` el script firma con hardened runtime para notarizar después con `xcrun notarytool`. El icono se regenera desde `packaging/macos/folio-macos.svg` con `packaging/macos/make-icns.sh`.
+
 ## Diagramas y fórmulas
 
 - **Mermaid**: si tienes `mmdc` instalado (`npm i -g @mermaid-js/mermaid-cli`), los bloques ```` ```mermaid ```` se renderizan como SVG en la vista previa y en el HTML exportado. Sin él se muestran como código.
@@ -106,7 +130,8 @@ El manifiesto de Flatpak está en `packaging/flatpak/` (ver las instrucciones en
 
 ## Limitaciones conocidas
 
-- iced 0.14 no expone accesibilidad (AT-SPI): los lectores de pantalla no funcionan. Hay contraste, zoom y teclado completo.
+- iced 0.14 no expone accesibilidad (AT-SPI ni la de AppKit): los lectores de pantalla, incluido VoiceOver, no funcionan. Hay contraste, zoom y teclado completo.
+- macOS: no hay miniaturas de Quick Look (las miniaturas son solo para Linux) y el `.dmg` no está notarizado.
 - El scroll sincronizado en la vista dividida es aproximado (iced no expone el desplazamiento del editor).
 - El PDF usa las fuentes estándar de PDF (solo caracteres Latin-1; el resto se sustituye por `?`) y no dibuja imágenes.
 - Con documentos de ~2 MB todo es fluido, pero editar en vista dividida puede usar más de 1 GB de memoria.
@@ -122,6 +147,8 @@ El manifiesto de Flatpak está en `packaging/flatpak/` (ver las instrucciones en
 - `src/theme.rs`, `src/ui.rs`: tokens de color claro/oscuro y estilos.
 - `src/palette.rs`, `src/i18n.rs`, `src/config.rs`: paleta, idiomas, ajustes y sesión.
 - `src/export.rs`, `src/diagram.rs`, `src/clipboard.rs`, `src/thumbnail.rs`, `src/instance.rs`, `src/watcher.rs`: exportación, Mermaid, imágenes, miniaturas, instancia única y recarga en vivo.
+- `src/macos.rs`: integración con AppKit (menús, Apple Events de Finder, tema, idioma, portapapeles y apertura de enlaces). Solo se compila en macOS.
+- `packaging/macos/`: `Info.plist`, icono y scripts del `.app`/`.dmg`.
 
 Más decisiones y estado del plan en [`docs/PLAN.md`](docs/PLAN.md).
 
@@ -131,7 +158,7 @@ Más decisiones y estado del plan en [`docs/PLAN.md`](docs/PLAN.md).
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-La CI de GitHub Actions ejecuta lo mismo y compila en modo release.
+La CI de GitHub Actions ejecuta lo mismo en Linux y en macOS, compila en modo release y arma `Folio.app`.
 
 ## Licencia
 

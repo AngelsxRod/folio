@@ -172,7 +172,18 @@ impl Mode {
         }
     }
 
+    /// Detecta el modo del sistema (apariencia de macOS).
+    #[cfg(target_os = "macos")]
+    pub fn system() -> Self {
+        if crate::macos::dark_mode() {
+            Mode::Dark
+        } else {
+            Mode::Light
+        }
+    }
+
     /// Detecta el modo del sistema (GTK/freedesktop vía variables de entorno).
+    #[cfg(not(target_os = "macos"))]
     pub fn system() -> Self {
         let hint = std::env::var("GTK_THEME")
             .unwrap_or_default()
