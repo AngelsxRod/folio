@@ -37,7 +37,12 @@ const ANIM: Duration = Duration::from_millis(240);
 const TOC_WIDTH: f32 = 230.0;
 
 pub fn run() -> iced::Result {
-    let args: Vec<PathBuf> = std::env::args().skip(1).map(PathBuf::from).collect();
+    let args: Vec<PathBuf> = std::env::args()
+        .skip(1)
+        // macOS antiguos pasan `-psn_…` al abrir desde Finder.
+        .filter(|a| !a.starts_with("-psn_"))
+        .map(PathBuf::from)
+        .collect();
     // Instancia única: si ya hay una abierta, le pasamos los archivos y salimos.
     let sock = instance::socket_path();
     if instance::forward(&sock, &args) {
@@ -46,29 +51,54 @@ pub fn run() -> iced::Result {
     if let Some(l) = instance::bind(&sock) {
         instance::install(l);
     }
+    #[cfg(target_os = "macos")]
+    crate::macos::install();
     let mut app = iced::application(move || Folio::new(args.clone()), Folio::update, Folio::view)
         .title(Folio::title)
         .theme(Folio::theme)
         .subscription(Folio::subscription)
         .default_font(theme::UI_FONT)
-        .window(window::Settings {
-            size: iced::Size::new(1040.0, 780.0),
-            min_size: Some(iced::Size::new(460.0, 340.0)),
-            decorations: false,
-            platform_specific: window::settings::PlatformSpecific {
-                application_id: application_id(std::env::var("FLATPAK_ID").ok()),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
+        .window(window_settings());
     for f in theme::FONT_BYTES {
         app = app.font(f);
     }
     app.run()
 }
 
+/// En macOS la ventana conserva los controles nativos (semáforos, redimensionado,
+/// sombra y esquinas del sistema) con la barra de título transparente, y el contenido
+/// ocupa toda la ventana. En Linux la decoración es propia.
+fn window_settings() -> window::Settings {
+    window::Settings {
+        size: iced::Size::new(1040.0, 780.0),
+        min_size: Some(iced::Size::new(460.0, 340.0)),
+        decorations: NATIVE_CHROME,
+        // El cierre pasa por `try_quit` para no perder cambios.
+        exit_on_close_request: false,
+        #[cfg(target_os = "macos")]
+        platform_specific: window::settings::PlatformSpecific {
+            title_hidden: true,
+            titlebar_transparent: true,
+            fullsize_content_view: true,
+        },
+        #[cfg(not(target_os = "macos"))]
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: application_id(std::env::var("FLATPAK_ID").ok()),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// macOS dibuja los controles de la ventana; en Linux los dibuja Folio.
+const NATIVE_CHROME: bool = cfg!(target_os = "macos");
+
+/// Hueco a la izquierda de la barra para los semáforos de macOS.
+const TRAFFIC_LIGHTS: f32 = 78.0;
+
 /// Identificador de la ventana (clase en X11, `app_id` en Wayland). Dentro de un Flatpak
 /// tiene que coincidir con el id de la app para que el escritorio la asocie a su `.desktop`.
+#[cfg(not(target_os = "macos"))]
 fn application_id(flatpak_id: Option<String>) -> String {
     flatpak_id
         .filter(|id| !id.is_empty())
@@ -230,6 +260,9 @@ enum Message {
     Key(Key, Modifiers),
     Dropped(PathBuf),
     Incoming(Vec<PathBuf>),
+    /// Menús nativos y archivos abiertos desde Finder.
+    #[cfg(target_os = "macos")]
+    Mac(crate::macos::Event),
 }
 
 struct Viewer {
@@ -434,6 +467,8 @@ impl Folio {
             mmdc: false,
             rendering: HashSet::new(),
         };
+        #[cfg(target_os = "macos")]
+        crate::macos::set_lang(s.lang);
         let default_mode = pref_to_mode(s.cfg.default_mode);
         for p in args {
             s.open_doc(p, default_mode);
@@ -870,7 +905,8 @@ impl Folio {
         if matches!(key, Key::Named(Named::Tab)) && mods.control() {
             return self.update(Message::CycleTab(if mods.shift() { -1 } else { 1 }));
         }
-        if !mods.control() {
+        // `command()` es ⌘ en macOS y Ctrl en Linux.
+        if !mods.command() {
             return Task::none();
         }
         let shift = mods.shift();
@@ -1158,6 +1194,8 @@ impl Folio {
                 self.cfg.language = p;
                 self.lang = Lang::resolve(p);
                 self.cfg.save();
+                #[cfg(target_os = "macos")]
+                crate::macos::set_lang(self.lang);
             }
             Message::SystemCheck => {
                 if self.cfg.theme == ThemePref::Auto {
@@ -1174,6 +1212,8 @@ impl Folio {
                     Lang::En => LangPref::En,
                 };
                 self.cfg.save();
+                #[cfg(target_os = "macos")]
+                crate::macos::set_lang(self.lang);
             }
             Message::Zoom(d) => {
                 self.cfg.zoom = if d == 0.0 {
@@ -1416,6 +1456,17 @@ impl Folio {
                     }),
                 ]);
             }
+            #[cfg(target_os = "macos")]
+            Message::Mac(ev) => {
+                use crate::macos::{Action, Event as MacEvent};
+                return match ev {
+                    MacEvent::Open(paths) => self.update(Message::Incoming(paths)),
+                    MacEvent::Menu(Action::Cmd(c)) => self.run_cmd(c),
+                    MacEvent::Menu(Action::Quit) => self.try_quit(),
+                    MacEvent::Menu(Action::NextTab) => self.update(Message::CycleTab(1)),
+                    MacEvent::Menu(Action::PrevTab) => self.update(Message::CycleTab(-1)),
+                };
+            }
             Message::LinkClicked(url) => return self.open_link(&url),
             Message::Key(key, mods) => return self.on_key(key, mods),
         }
@@ -1455,7 +1506,7 @@ impl Folio {
             return Task::none();
         }
         if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:") {
-            let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+            open_external_url(url);
             return Task::none();
         }
         // Enlace relativo a otro documento Markdown.
@@ -1471,7 +1522,7 @@ impl Folio {
                 if is_md {
                     return self.update(Message::OpenPath(p));
                 }
-                let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+                open_external_path(&p);
             }
         }
         Task::none()
@@ -1570,6 +1621,10 @@ impl Folio {
             }
         }
         subs.push(Subscription::run(instance::incoming).map(Message::Incoming));
+        // Botón de cerrar de la ventana (o Alt+F4): pasa por `try_quit`.
+        subs.push(window::close_requests().map(|_| Message::Close));
+        #[cfg(target_os = "macos")]
+        subs.push(Subscription::run(crate::macos::events).map(Message::Mac));
         if self.needs_tick() {
             subs.push(time::every(Duration::from_millis(150)).map(Message::Tick));
         }
@@ -1589,6 +1644,26 @@ impl Folio {
         let tk = self.tokens;
         let d = self.doc();
         let name = format!("{}{}", if d.dirty { "● " } else { "" }, self.tab_title(d));
+        let drag = |content: Element<'static, Message>| {
+            mouse_area(content)
+                .on_press(Message::Drag)
+                .on_double_click(Message::ToggleMaximize)
+        };
+        if NATIVE_CHROME {
+            // Los semáforos los pone macOS encima; el título va centrado, como en el sistema.
+            let title = container(text(name).size(12.5).color(tk.text_dim))
+                .width(Length::Fill)
+                .align_x(Alignment::Center)
+                .padding(
+                    iced::Padding::new(7.0)
+                        .left(TRAFFIC_LIGHTS)
+                        .right(TRAFFIC_LIGHTS),
+                );
+            return container(drag(title.into()))
+                .width(Length::Fill)
+                .style(ui::bar(tk))
+                .into();
+        }
         let btn = |label: &'static str, m: Message| {
             button(text(label).size(13))
                 .style(ui::flat(tk, false))
@@ -1596,13 +1671,12 @@ impl Folio {
                 .on_press(m)
         };
         let bar = row![
-            mouse_area(
+            drag(
                 container(text(name).size(12.5).color(tk.text_dim))
                     .width(Length::Fill)
                     .padding([7, 14])
-            )
-            .on_press(Message::Drag)
-            .on_double_click(Message::ToggleMaximize),
+                    .into()
+            ),
             btn("—", Message::Minimize),
             btn("▢", Message::ToggleMaximize),
             btn("✕", Message::Close),
@@ -2251,11 +2325,27 @@ impl Folio {
                 .into(),
             );
         }
-        if !self.focus {
+        if !self.focus && !NATIVE_CHROME {
             layers.push(resize_borders());
         }
         stack(layers).into()
     }
+}
+
+/// Abre una URL con el navegador o cliente de correo del sistema.
+fn open_external_url(url: &str) {
+    #[cfg(target_os = "macos")]
+    crate::macos::open_url(url);
+    #[cfg(not(target_os = "macos"))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
+/// Abre un archivo con la aplicación predeterminada del sistema.
+fn open_external_path(p: &Path) {
+    #[cfg(target_os = "macos")]
+    crate::macos::open_path(p);
+    #[cfg(not(target_os = "macos"))]
+    let _ = std::process::Command::new("xdg-open").arg(p).spawn();
 }
 
 /// Recorta un nombre largo para que quepa en la pestaña (añade «…»).
@@ -2338,7 +2428,7 @@ fn resize_borders<'a>() -> Element<'a, Message> {
     column![top, mid, bottom].into()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::application_id;
 

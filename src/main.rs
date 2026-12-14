@@ -10,6 +10,8 @@ mod highlight;
 mod history;
 mod i18n;
 mod instance;
+#[cfg(target_os = "macos")]
+mod macos;
 mod markdown_text;
 mod palette;
 mod search;

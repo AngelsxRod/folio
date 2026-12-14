@@ -31,3 +31,18 @@ jobs:
             dist/*.tar.gz
             target/debian/*.deb
           generate_release_notes: true
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
+      # Binario universal (Apple Silicon + Intel), firmado ad hoc: sin Developer ID,
+      # la primera vez hay que abrirlo con clic derecho → Abrir.
+      - run: packaging/macos/build-app.sh --universal
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/Folio-*-macos-universal.dmg

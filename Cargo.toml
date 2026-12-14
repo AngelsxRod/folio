@@ -2,7 +2,7 @@
 name = "folio"
 version = "0.2.0"
 edition = "2021"
-description = "Visor y editor de Markdown nativo para Linux"
+description = "Visor y editor de Markdown nativo para Linux y macOS"
 license = "MIT"
 
 [dependencies]
@@ -17,6 +17,21 @@ serde = { version = "1.0.230", features = ["derive"] }
 similar = "3.2.1"
 tokio = { version = "1", features = ["time"] }
 toml = "1.2.3"
+
+# Integración nativa con AppKit (menús, Finder, portapapeles, tema). Mismas versiones
+# que ya usa winit, así que no añaden peso a la compilación.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSData",
+    "NSDictionary", "NSGeometry", "NSNotification", "NSObject", "NSProcessInfo",
+    "NSString", "NSURL", "NSUserDefaults",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "NSAppearance", "NSApplication", "NSBitmapImageRep", "NSEvent",
+    "NSGraphicsContext", "NSImageRep", "NSMenu", "NSMenuItem", "NSPasteboard",
+    "NSResponder", "NSRunningApplication", "NSWindow", "NSWorkspace",
+] }
 
 [package.metadata.deb]
 maintainer = "AngelsxRod"

@@ -1,6 +1,8 @@
-//! Pegar imágenes del portapapeles (usa `wl-paste` o `xclip` si están instalados).
+//! Pegar imágenes del portapapeles: en macOS con `NSPasteboard`; en Linux con
+//! `wl-paste` o `xclip` si están instalados.
 
 use std::path::Path;
+#[cfg(not(target_os = "macos"))]
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +12,12 @@ pub fn is_png(bytes: &[u8]) -> bool {
     bytes.len() > 8 && bytes[..4] == PNG_MAGIC
 }
 
+#[cfg(target_os = "macos")]
+fn clipboard_png() -> Option<Vec<u8>> {
+    crate::macos::clipboard_png().filter(|b| is_png(b))
+}
+
+#[cfg(not(target_os = "macos"))]
 fn clipboard_png() -> Option<Vec<u8>> {
     let attempts: [(&str, &[&str]); 2] = [
         ("wl-paste", &["--type", "image/png"]),

@@ -16,9 +16,12 @@ impl Lang {
             LangPref::Auto => {
                 let v = ["LC_ALL", "LC_MESSAGES", "LANG"]
                     .iter()
-                    .find_map(|k| std::env::var(k).ok().filter(|s| !s.is_empty()))
-                    .unwrap_or_default()
-                    .to_lowercase();
+                    .find_map(|k| std::env::var(k).ok().filter(|s| !s.is_empty()));
+                // Abierta desde Finder no hay variables de locale: se usa el idioma
+                // preferido en Ajustes del Sistema.
+                #[cfg(target_os = "macos")]
+                let v = v.or_else(crate::macos::preferred_language);
+                let v = v.unwrap_or_default().to_lowercase();
                 if v.starts_with("es") {
                     Lang::Es
                 } else {
@@ -123,6 +126,12 @@ impl S {
             };
         }
         match self {
+            #[cfg(target_os = "macos")]
+            Welcome => t!(
+                "Abre un archivo .md con ⌘O o arrástralo aquí",
+                "Open a .md file with ⌘O or drop it here"
+            ),
+            #[cfg(not(target_os = "macos"))]
             Welcome => t!(
                 "Abre un archivo .md con Ctrl+O o arrástralo aquí",
                 "Open a .md file with Ctrl+O or drop it here"
