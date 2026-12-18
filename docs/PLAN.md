@@ -111,3 +111,32 @@ Folio compila y corre en macOS con el mismo código; lo específico de la plataf
 
 - Aspecto en pantalla (semáforos, título, menús), atajos y copiar/pegar del menú: no se pudo capturar la ventana porque faltaba el permiso de grabación de pantalla.
 - Intel (el binario universal se compila pero no se ejecutó en una Mac Intel), macOS 11–14, notarización.
+
+# CLI, selección en lectura, rediseño y explorador (diciembre de 2026)
+
+Peticiones: poder cerrar la terminal tras `folio archivo.md`; que `folio --version` y similares sean opciones y no archivos; seleccionar y copiar texto en modo lectura con un menú contextual; arreglar el contador de «Sin título»; una interfaz más cuidada «parecida a Notion, sin copiarla»; y una «toolbar como la de VS Code».
+
+- **CLI** (`src/cli.rs`): parser propio sin dependencias. Todo lo que empieza por `-` es una opción; una desconocida da error con la pista de usar `--`. Opciones: `--help`, `--version`, `--foreground`, `--new`, `--read`, `--edit`, `--split`, `--export html|pdf [-o]`, `--completions bash|zsh|fish`, `-` (stdin) y `archivo:LÍNEA` (solo si el archivo con ese sufijo no existe). Ayuda en español o inglés según el locale.
+- **Soltar la terminal**: si stdin, stdout o stderr es una terminal y no hay `--foreground` ni `FOLIO_FOREGROUND`, Folio se relanza con `setsid` en un proceso nuevo (su salida va a `folio.log` en el directorio de estado; en una AppImage se relanza la AppImage) y el original termina. Así no lo cierra el `SIGHUP` de la terminal y no ensucia su salida. Si ya hay una instancia, los archivos se reenvían por el socket sin lanzar nada.
+- **Instancia única** (`src/instance.rs`): el protocolo pasa de rutas sueltas a peticiones (`Open` con modo y línea, `Folder`, `New` con texto), para que las opciones lleguen también a la ventana ya abierta.
+- **Selección en lectura** (`src/select.rs`): widget de texto propio (iced 0.14 no permite seleccionar texto en `rich_text`). Cada bloque del documento se registra en orden con su texto plano, su prefijo Markdown y cómo se une con el siguiente; la selección es un par (bloque, desplazamiento) que puede cruzar bloques. Arrastre, doble clic (palabra), triple clic (bloque), `Shift`+clic, `Ctrl+A`. En Linux también se escribe en la selección primaria.
+- **Menú contextual y menús**: dibujados con iced en capas de un `stack`. Pegar se habilita leyendo el portapapeles al abrir el menú. **Desviación**: «Copiar» copia texto plano (lo esperable al pegar en cualquier sitio) y se añade «Copiar como Markdown» (`Ctrl+Shift+C`) para quien quiera el formato. Cortar queda deshabilitado en lectura. Extras: «Buscar selección», «Abrir/Copiar enlace» sobre enlaces y botón de copiar en los bloques de código.
+- **«Sin título N»**: el número ya no es un contador que solo crece; se usa el menor número libre entre las pestañas abiertas (`lowest_free`, con test).
+- **«Toolbar como VS Code»**: se interpretó como el conjunto de VS Code: barra de menús (Archivo, Editar, Ver, Formato, Ayuda) en la barra de título, barra de actividad a la izquierda (Explorador, Índice, Buscar, Ajustes) y una barra lateral con «Editores abiertos» y el árbol de la carpeta (`folio .`, Archivo → Abrir carpeta). La carpeta y el panel visible se guardan en la sesión. En macOS se mantiene la barra de menús nativa, con las entradas nuevas.
+- **Rediseño** (`src/theme.rs`, `src/ui.rs`, `src/icons.rs`): paleta cálida y neutra (blanco y gris piedra en claro; gris carbón en oscuro), acento azul, sin líneas bajo los títulos, más aire entre bloques, interlineado 1,65, columna de lectura más ancha, iconos SVG propios de trazo fino, pestañas con icono, ruta del documento, selector Lectura/Edición/Dividida segmentado, menús y paneles con sombra suave, tooltips en los iconos y pantalla de bienvenida con acciones y recientes con su carpeta.
+- **Empaquetado**: `packaging/folio.1` (página de manual) y `packaging/completions/`; el `.deb` los instala.
+
+## Verificado (Linux, Xvfb con tiny-skia)
+
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (también con `--target aarch64-apple-darwin`), `cargo test` (106) y `cargo build --release`.
+- Selección por arrastre entre varios bloques, doble y triple clic, menú contextual (Pegar y Cortar deshabilitados cuando toca), copiar en texto plano y como Markdown, pegar en otra pestaña, menú sobre un enlace.
+- Cerrar y abrir «Sin título» varias veces (con la `x` y con `Ctrl+W`) deja siempre «Sin título 1».
+- Menús de la barra de título (abrir con clic y cambiar de menú pasando el ratón), explorador, índice, tema oscuro, Acerca de.
+- CLI: `--version`, `--help`, opción desconocida (sale con código 2), `--export html`, `-` y `archivo:línea --edit` reenviados a la ventana abierta, y que el proceso se suelta de la terminal (vuelve en ~25 ms y la ventana sigue en su propia sesión).
+- Se corrigió un cierre del renderizador por software al desplazar sobre tablas (las celdas medían infinito dentro del `scrollable` horizontal).
+
+## Sin verificar
+
+- macOS en pantalla: compila y pasa clippy para `aarch64-apple-darwin`, pero no se ha ejecutado en una Mac; falta comprobar el menú contextual, la selección y los menús nativos nuevos (Abrir carpeta, Copiar como Markdown, Barra lateral, Explorador).
+- Wayland real y GPU (las pruebas fueron en X11 con tiny-skia).
+- Soltar la terminal en macOS (usa el mismo `setsid`; no se ha probado).

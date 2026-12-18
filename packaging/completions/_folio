@@ -1,0 +1,16 @@
+#compdef folio
+# Autocompletado de Folio para zsh.
+# Instalación: folio --completions zsh > "${fpath[1]}/_folio"
+
+_arguments -s \
+  '(- *)'{-h,--help}'[muestra la ayuda]' \
+  '(- *)'{-V,--version}'[muestra la versión]' \
+  '(-f --foreground)'{-f,--foreground}'[se queda en la terminal]' \
+  '(-n --new)'{-n,--new}'[abre un documento vacío]' \
+  '(-r --read -e --edit -s --split)'{-r,--read}'[abre en modo lectura]' \
+  '(-r --read -e --edit -s --split)'{-e,--edit}'[abre en modo edición]' \
+  '(-r --read -e --edit -s --split)'{-s,--split}'[abre en vista dividida]' \
+  '--export[exporta sin abrir ventana]:formato:(html pdf)' \
+  '(-o --output)'{-o,--output}'[archivo de salida de --export]:salida:_files' \
+  '(- *)--completions[imprime el autocompletado]:shell:(bash zsh fish)' \
+  '*:documento:_files -g "*.(md|markdown|mdown|txt)(-.)"'

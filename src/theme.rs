@@ -1,4 +1,4 @@
-//! Sistema de temas: tokens de color para claro y oscuro (estilo neutro tipo IDE),
+//! Sistema de temas: tokens de color para claro y oscuro (papel limpio y superficies cálidas),
 //! tipografías embebidas e interpolación para las transiciones.
 
 use iced::theme::Palette;
@@ -61,61 +61,72 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 }
 
 impl Tokens {
+    /// Claro: papel blanco con superficies cálidas y bordes casi invisibles.
     pub const LIGHT: Tokens = Tokens {
         bg: color!(0xFFFFFF),
-        surface: color!(0xF3F4F6),
-        surface_hover: color!(0xE8EAEE),
-        border: color!(0xDADDE2),
-        text: color!(0x1F2328),
-        text_dim: color!(0x6A7280),
-        accent: color!(0x2563EB),
+        surface: color!(0xF7F6F3),
+        surface_hover: color!(0xEDEBE7),
+        border: color!(0xE9E7E2),
+        text: color!(0x2D2C29),
+        text_dim: color!(0x87857F),
+        accent: color!(0x2E7CD6),
         selection: Color {
-            a: 0.22,
-            ..color!(0x2563EB)
+            a: 0.20,
+            ..color!(0x2E8FE0)
         },
-        code_bg: color!(0xF1F3F5),
-        success: color!(0x1A7F37),
-        warning: color!(0x9A6700),
-        danger: color!(0xCF222E),
-        syn_heading: color!(0x0A3069),
-        syn_marker: color!(0x8B949E),
-        syn_code: color!(0xB3441F),
-        syn_link: color!(0x0969DA),
-        syn_quote: color!(0x57606A),
-        syn_meta: color!(0x8250DF),
+        code_bg: color!(0xF6F5F2),
+        success: color!(0x3D8A5A),
+        warning: color!(0xB26F12),
+        danger: color!(0xD0433A),
+        syn_heading: color!(0x1F4E8C),
+        syn_marker: color!(0xA3A19B),
+        syn_code: color!(0xC2513C),
+        syn_link: color!(0x2E7CD6),
+        syn_quote: color!(0x6F6D67),
+        syn_meta: color!(0x8A5CC6),
         match_bg: Color {
-            a: 0.35,
-            ..color!(0xFFC400)
+            a: 0.40,
+            ..color!(0xFFD54A)
         },
     };
 
+    /// Oscuro: gris carbón neutro, sin azulados.
     pub const DARK: Tokens = Tokens {
-        bg: color!(0x1E1F22),
-        surface: color!(0x2B2D30),
-        surface_hover: color!(0x363840),
-        border: color!(0x393B40),
-        text: color!(0xDFE1E5),
-        text_dim: color!(0x8A8F98),
-        accent: color!(0x5B9CFA),
+        bg: color!(0x191919),
+        surface: color!(0x202020),
+        surface_hover: color!(0x2D2D2C),
+        border: color!(0x2F2F2E),
+        text: color!(0xE4E3E0),
+        text_dim: color!(0x8E8D89),
+        accent: color!(0x529CE8),
         selection: Color {
-            a: 0.30,
-            ..color!(0x5B9CFA)
+            a: 0.32,
+            ..color!(0x3D8BDB)
         },
-        code_bg: color!(0x26282C),
-        success: color!(0x57AB5A),
-        warning: color!(0xD9A441),
-        danger: color!(0xF47067),
-        syn_heading: color!(0x8CB6FF),
-        syn_marker: color!(0x6E7681),
-        syn_code: color!(0xE5A07A),
-        syn_link: color!(0x6CB6FF),
-        syn_quote: color!(0x9DA3AD),
-        syn_meta: color!(0xC297FF),
+        code_bg: color!(0x242423),
+        success: color!(0x5DAF77),
+        warning: color!(0xDBA650),
+        danger: color!(0xEE6A5F),
+        syn_heading: color!(0x9DBFF0),
+        syn_marker: color!(0x6B6A66),
+        syn_code: color!(0xE8907A),
+        syn_link: color!(0x6FAEF0),
+        syn_quote: color!(0xA3A19C),
+        syn_meta: color!(0xB996E6),
         match_bg: Color {
             a: 0.40,
             ..color!(0xD9A441)
         },
     };
+
+    /// Fondo de menús y paneles flotantes (algo más claro que el papel en oscuro).
+    pub fn popup(&self) -> Color {
+        if self.bg.r > 0.5 {
+            self.bg
+        } else {
+            mix(self.bg, self.surface_hover, 0.55)
+        }
+    }
 
     pub fn lerp(a: &Tokens, b: &Tokens, t: f32) -> Tokens {
         let m = |x: Color, y: Color| mix(x, y, t);

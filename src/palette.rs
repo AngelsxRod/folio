@@ -39,10 +39,21 @@ pub enum Cmd {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    OpenFolder,
+    Quit,
+    Cut,
+    Copy,
+    CopyMarkdown,
+    Paste,
+    SelectAll,
+    Sidebar,
+    Explorer,
+    About,
 }
 
-pub const ALL: [Cmd; 35] = [
+pub const ALL: [Cmd; 45] = [
     Cmd::Open,
+    Cmd::OpenFolder,
     Cmd::NewTab,
     Cmd::CloseTab,
     Cmd::Save,
@@ -77,6 +88,15 @@ pub const ALL: [Cmd; 35] = [
     Cmd::ZoomIn,
     Cmd::ZoomOut,
     Cmd::ZoomReset,
+    Cmd::Cut,
+    Cmd::Copy,
+    Cmd::CopyMarkdown,
+    Cmd::Paste,
+    Cmd::SelectAll,
+    Cmd::Sidebar,
+    Cmd::Explorer,
+    Cmd::About,
+    Cmd::Quit,
 ];
 
 impl Cmd {
@@ -117,6 +137,16 @@ impl Cmd {
             Cmd::ZoomIn => S::CmdZoomIn,
             Cmd::ZoomOut => S::CmdZoomOut,
             Cmd::ZoomReset => S::CmdZoomReset,
+            Cmd::OpenFolder => S::CmdOpenFolder,
+            Cmd::Quit => S::CmdQuit,
+            Cmd::Cut => S::CmdCut,
+            Cmd::Copy => S::CmdCopy,
+            Cmd::CopyMarkdown => S::CmdCopyMarkdown,
+            Cmd::Paste => S::CmdPaste,
+            Cmd::SelectAll => S::CmdSelectAll,
+            Cmd::Sidebar => S::CmdSidebar,
+            Cmd::Explorer => S::CmdExplorer,
+            Cmd::About => S::CmdAbout,
         }
         .get(l)
     }
@@ -158,6 +188,13 @@ impl Cmd {
             Cmd::ZoomIn => "Ctrl++",
             Cmd::ZoomOut => "Ctrl+-",
             Cmd::ZoomReset => "Ctrl+0",
+            Cmd::Quit => "Ctrl+Q",
+            Cmd::Cut => "Ctrl+X",
+            Cmd::Copy => "Ctrl+C",
+            Cmd::CopyMarkdown => "Ctrl+Shift+C",
+            Cmd::Paste => "Ctrl+V",
+            Cmd::SelectAll => "Ctrl+A",
+            Cmd::Sidebar => "Ctrl+Shift+B",
             _ => "",
         }
     }
