@@ -101,6 +101,19 @@ pub struct Session {
     pub tabs: Vec<TabState>,
     pub active: usize,
     pub recents: Vec<PathBuf>,
+    /// Carpeta abierta en el explorador (con «Abrir carpeta» o `folio carpeta/`).
+    pub workspace: Option<PathBuf>,
+    pub sidebar: SidebarPref,
+}
+
+/// Qué muestra la barra lateral.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarPref {
+    #[default]
+    Explorer,
+    Outline,
+    Hidden,
 }
 
 pub const MAX_RECENTS: usize = 15;
@@ -189,6 +202,8 @@ mod tests {
             }],
             active: 0,
             recents: vec!["/x.md".into()],
+            workspace: Some("/proyectos".into()),
+            sidebar: SidebarPref::Outline,
         };
         let t = toml::to_string_pretty(&s).unwrap();
         assert_eq!(Session::parse(&t), s);

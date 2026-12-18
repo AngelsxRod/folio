@@ -1,17 +1,21 @@
 //! Estado, mensajes, actualización y vista de Folio.
 
+use crate::cli::Launch;
 use crate::clipboard;
-use crate::config::{Config, LangPref, ModePref, Session, TabState, ThemePref};
+use crate::config::{Config, LangPref, ModePref, Session, SidebarPref, TabState, ThemePref};
 use crate::diagram;
 use crate::document::{self, Document, Refreshed, SaveOutcome, ViewMode};
+use crate::explorer::Explorer;
 use crate::export;
 use crate::files;
 use crate::format::{Block, Inline};
 use crate::highlight::{self, MdHighlighter};
 use crate::i18n::{Lang, S};
-use crate::instance;
+use crate::icons::{self, Icon};
+use crate::instance::{self, Request};
 use crate::palette::{self, Cmd};
 use crate::search::{self, Match};
+use crate::select::{self, Joiner, SelEvent, SelText, Selection};
 use crate::theme::{self, Mode, Tokens};
 use crate::ui;
 use crate::watcher;
@@ -19,10 +23,14 @@ use iced::futures::StreamExt;
 use iced::keyboard::{self, key::Named, Key, Modifiers};
 use iced::widget::text_editor::{self, Action, Binding};
 use iced::widget::{
-    button, center, column, container, markdown, mouse_area, row, rule, scrollable, stack, text,
-    text_editor as editor_widget, text_input, Id, Space,
+    button, center, column, container, markdown, mouse_area, opaque, row, rule, scrollable, stack,
+    text, text_editor as editor_widget, text_input, Id, Space,
 };
-use iced::{event, time, window, Alignment, Element, Event, Length, Subscription, Task, Theme};
+use iced::{
+    event, mouse, time, window, Alignment, Element, Event, Length, Point, Size, Subscription, Task,
+    Theme,
+};
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -34,31 +42,39 @@ const SEARCH_ID: Id = Id::new("search");
 const REPLACE_ID: Id = Id::new("replace");
 const PALETTE_ID: Id = Id::new("palette");
 const ANIM: Duration = Duration::from_millis(240);
-const TOC_WIDTH: f32 = 230.0;
+/// Ancho de la barra lateral (explorador o índice).
+const SIDEBAR_W: f32 = 252.0;
+/// Ancho de la barra de actividad.
+const ACTIVITY_W: f32 = 48.0;
+/// Alto de la barra de título con los menús.
+const TITLEBAR_H: f32 = 38.0;
+/// Ancho de los menús desplegables y contextuales.
+const MENU_W: f32 = 284.0;
+const MENU_ITEM_H: f32 = 30.0;
+const MENU_SEP_H: f32 = 9.0;
+/// Hueco del logotipo a la izquierda de los menús.
+const LOGO_W: f32 = 40.0;
+/// Separación entre los títulos de la barra de menús.
+const MENU_GAP: f32 = 2.0;
+const REPO_URL: &str = "https://github.com/AngelsxRod/folio";
 
-pub fn run() -> iced::Result {
-    let args: Vec<PathBuf> = std::env::args()
-        .skip(1)
-        // macOS antiguos pasan `-psn_…` al abrir desde Finder.
-        .filter(|a| !a.starts_with("-psn_"))
-        .map(PathBuf::from)
-        .collect();
-    // Instancia única: si ya hay una abierta, le pasamos los archivos y salimos.
-    let sock = instance::socket_path();
-    if instance::forward(&sock, &args) {
-        return Ok(());
-    }
+/// Arranca la interfaz. `main` ya comprobó que no hay otra instancia abierta.
+pub fn run(launch: Launch, sock: PathBuf) -> iced::Result {
     if let Some(l) = instance::bind(&sock) {
         instance::install(l);
     }
     #[cfg(target_os = "macos")]
     crate::macos::install();
-    let mut app = iced::application(move || Folio::new(args.clone()), Folio::update, Folio::view)
-        .title(Folio::title)
-        .theme(Folio::theme)
-        .subscription(Folio::subscription)
-        .default_font(theme::UI_FONT)
-        .window(window_settings());
+    let mut app = iced::application(
+        move || Folio::new(launch.clone()),
+        Folio::update,
+        Folio::view,
+    )
+    .title(Folio::title)
+    .theme(Folio::theme)
+    .subscription(Folio::subscription)
+    .default_font(theme::UI_FONT)
+    .window(window_settings());
     for f in theme::FONT_BYTES {
         app = app.font(f);
     }
@@ -145,11 +161,100 @@ struct PaletteState {
     selected: usize,
 }
 
+/// Dónde se abrió el menú contextual.
+#[derive(Debug, Clone, PartialEq)]
+enum CtxTarget {
+    Editor,
+    Preview { link: Option<markdown::Uri> },
+}
+
+struct ContextMenu {
+    pos: Point,
+    target: CtxTarget,
+    can_paste: bool,
+}
+
+/// Menús de la barra de títulos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuId {
+    File,
+    Edit,
+    View,
+    Format,
+    Help,
+}
+
+impl MenuId {
+    const ALL: [MenuId; 5] = [
+        MenuId::File,
+        MenuId::Edit,
+        MenuId::View,
+        MenuId::Format,
+        MenuId::Help,
+    ];
+
+    fn label(self) -> S {
+        match self {
+            MenuId::File => S::MenuFile,
+            MenuId::Edit => S::MenuEdit,
+            MenuId::View => S::MenuView,
+            MenuId::Format => S::MenuFormat,
+            MenuId::Help => S::MenuHelp,
+        }
+    }
+}
+
+/// Operaciones del portapapeles y de selección (menús, atajos y menú contextual).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditOp {
+    Cut,
+    Copy,
+    CopyMarkdown,
+    Paste,
+    SelectAll,
+    FindSelection,
+}
+
+/// Una entrada de menú: deshabilitada si no lleva mensaje.
+enum Entry {
+    Item {
+        label: String,
+        keys: String,
+        msg: Option<Message>,
+        checked: bool,
+    },
+    Sep,
+}
+
+impl Entry {
+    fn new(label: impl Into<String>, keys: impl Into<String>, msg: Option<Message>) -> Self {
+        Entry::Item {
+            label: label.into(),
+            keys: keys.into(),
+            msg,
+            checked: false,
+        }
+    }
+
+    fn checked(mut self, on: bool) -> Self {
+        if let Entry::Item { checked, .. } = &mut self {
+            *checked = on;
+        }
+        self
+    }
+
+    fn height(&self) -> f32 {
+        match self {
+            Entry::Item { .. } => MENU_ITEM_H,
+            Entry::Sep => MENU_SEP_H,
+        }
+    }
+}
+
 struct Folio {
     docs: Vec<Document>,
     active: usize,
     next_id: u64,
-    untitled_n: u32,
     cfg: Config,
     lang: Lang,
     session: Session,
@@ -159,7 +264,6 @@ struct Folio {
     tween: Option<Tween>,
     ed_w: f32,
     pv_w: f32,
-    show_toc: bool,
     focus: bool,
     search: Option<SearchState>,
     palette: Option<PaletteState>,
@@ -169,6 +273,16 @@ struct Folio {
     confirm_quit: bool,
     mmdc: bool,
     rendering: HashSet<String>,
+    /// Selección en la vista de lectura.
+    sel: Option<Selection>,
+    /// Bloques de texto dibujados en la última vista de lectura, en orden de documento.
+    blocks: RefCell<Vec<select::Block>>,
+    /// Destino del clic derecho en curso (lo fija el widget pulsado).
+    ctx_target: Option<CtxTarget>,
+    ctx: Option<ContextMenu>,
+    menu: Option<MenuId>,
+    explorer: Explorer,
+    about: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,20 +371,143 @@ enum Message {
     Refreshed(u64, u64, Payload),
     // Otros
     LinkClicked(markdown::Uri),
-    Key(Key, Modifiers),
+    /// Tecla pulsada y si algún widget (editor, campo de texto) ya la usó.
+    Key(Key, Modifiers, bool),
     Dropped(PathBuf),
-    Incoming(Vec<PathBuf>),
+    Incoming(Vec<Request>),
+    // Selección, portapapeles y menús
+    Sel(SelEvent),
+    MouseUp,
+    ClearSelection,
+    CopyText(String),
+    CopyLink(String),
+    EditorContext,
+    PreviewContext,
+    ContextAt(Point, Size),
+    ClipboardProbe(Option<String>),
+    PasteText(Option<String>),
+    EditOp(EditOp),
+    CloseMenus,
+    OpenMenu(MenuId),
+    HoverMenu(MenuId),
+    // Barra lateral
+    ShowPanel(SidebarPref),
+    ToggleSidebar,
+    OpenFolderDialog,
+    FolderPicked(Option<PathBuf>),
+    CloseFolder,
+    TreeToggle(PathBuf),
+    TreeRefresh,
+    TreeCollapse,
+    ToggleAbout,
+    OpenRepo,
     /// Menús nativos y archivos abiertos desde Finder.
     #[cfg(target_os = "macos")]
     Mac(crate::macos::Event),
 }
 
-struct Viewer {
+type RSpan = iced::advanced::text::Span<'static, markdown::Uri>;
+
+/// Dibuja el Markdown de la vista de lectura con texto seleccionable.
+///
+/// Cada bloque de texto se registra en `blocks` en el orden en que se dibuja (que es el
+/// orden del documento) para poder copiar lo seleccionado.
+struct Viewer<'b> {
     base: Option<PathBuf>,
     tokens: Tokens,
+    blocks: &'b RefCell<Vec<select::Block>>,
+    sel: Option<Selection>,
+    lang: Lang,
+    /// Prefijo Markdown pendiente para el siguiente bloque («- », «1. »…).
+    prefix: RefCell<String>,
+    /// Cómo se une el siguiente bloque con el anterior al copiar.
+    joiner: Cell<Option<Joiner>>,
+    list_depth: Cell<usize>,
+    quote_depth: Cell<usize>,
+    /// Dentro de una tabla: (columnas, celdas vistas).
+    cells: Cell<Option<(usize, usize)>>,
 }
 
-impl<'a> markdown::Viewer<'a, Message> for Viewer {
+impl<'b> Viewer<'b> {
+    fn register(&self, spans: Arc<[RSpan]>, kind: select::Kind) -> usize {
+        let joiner = match self.cells.get() {
+            Some((ncols, count)) => {
+                self.cells.set(Some((ncols, count + 1)));
+                if count == 0 {
+                    Joiner::Para
+                } else if count % ncols.max(1) == 0 {
+                    Joiner::Line
+                } else {
+                    Joiner::Tab
+                }
+            }
+            None => self.joiner.take().unwrap_or(Joiner::Para),
+        };
+        let prefix = format!(
+            "{}{}",
+            "> ".repeat(self.quote_depth.get()),
+            self.prefix.take()
+        );
+        let mut blocks = self.blocks.borrow_mut();
+        blocks.push(select::Block {
+            spans,
+            kind,
+            joiner,
+            prefix,
+        });
+        blocks.len() - 1
+    }
+
+    fn sel_text(&self, spans: Arc<[RSpan]>, kind: select::Kind) -> SelText<Message> {
+        let len = select::text_len(&spans);
+        let idx = self.register(spans.clone(), kind);
+        let range = self.sel.and_then(|s| s.range_for(idx, len));
+        let dragging = self.sel.is_some_and(|s| s.dragging);
+        let t = SelText::new(spans, idx, Message::LinkClicked, Message::Sel).selection(
+            range,
+            self.tokens.selection,
+            dragging,
+        );
+        // Las celdas de tabla van dentro de un `scrollable` horizontal: con `Fill`
+        // la tabla mediría infinito (y el renderizador por software se cae).
+        if self.cells.get().is_some() {
+            t.width(Length::Shrink)
+        } else {
+            t
+        }
+    }
+
+    /// Elementos de una viñeta o un número de lista, con su prefijo para copiar.
+    fn list_item<'a>(
+        &self,
+        settings: markdown::Settings,
+        prefix: String,
+        first: bool,
+        items: &'a [markdown::Item],
+    ) -> Element<'a, Message>
+    where
+        'b: 'a,
+    {
+        let depth = self.list_depth.get();
+        *self.prefix.borrow_mut() = format!("{}{prefix}", "  ".repeat(depth));
+        if !first || depth > 0 {
+            self.joiner.set(Some(Joiner::Line));
+        }
+        self.list_depth.set(depth + 1);
+        let content = markdown::view_with(
+            items,
+            markdown::Settings {
+                spacing: settings.spacing * 0.5,
+                ..settings
+            },
+            self,
+        );
+        self.list_depth.set(depth);
+        content
+    }
+}
+
+impl<'a, 'b: 'a> markdown::Viewer<'a, Message> for Viewer<'b> {
     fn on_link_click(url: markdown::Uri) -> Message {
         Message::LinkClicked(url)
     }
@@ -283,32 +520,31 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer {
         index: usize,
     ) -> Element<'a, Message> {
         use markdown::HeadingLevel as H;
-        let tk = self.tokens;
-        let size = match level {
-            H::H1 => settings.h1_size,
-            H::H2 => settings.h2_size,
-            H::H3 => settings.h3_size,
-            H::H4 => settings.h4_size,
-            H::H5 => settings.h5_size,
-            H::H6 => settings.h6_size,
+        let (size, n) = match level {
+            H::H1 => (settings.h1_size, 1),
+            H::H2 => (settings.h2_size, 2),
+            H::H3 => (settings.h3_size, 3),
+            H::H4 => (settings.h4_size, 4),
+            H::H5 => (settings.h5_size, 5),
+            H::H6 => (settings.h6_size, 6),
         };
         let bold = iced::Font {
-            weight: iced::font::Weight::Bold,
+            weight: iced::font::Weight::Semibold,
             ..theme::UI_FONT
         };
         let mut style = settings.style;
         style.font = bold;
-        let title = iced::widget::rich_text(content.spans(style))
-            .on_link_click(<Self as markdown::Viewer<'a, Message>>::on_link_click)
+        let title = self
+            .sel_text(content.spans(style), select::Kind::Heading(n))
             .size(size)
             .font(bold)
-            .line_height(iced::widget::text::LineHeight::Relative(1.25));
-        let mut col = column![title].spacing(size.0 * 0.35);
-        if matches!(level, H::H1 | H::H2) {
-            col = col.push(rule::horizontal(1).style(ui::line(tk)));
-        }
-        let top = if index > 0 { size.0 * 0.8 } else { 0.0 };
-        container(col).padding(iced::padding::top(top)).into()
+            .line_height(iced::widget::text::LineHeight::Relative(1.3));
+        let top = if index > 0 {
+            size.0 * if n <= 2 { 0.9 } else { 0.6 }
+        } else {
+            0.0
+        };
+        container(title).padding(iced::padding::top(top)).into()
     }
 
     fn paragraph(
@@ -316,47 +552,196 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer {
         settings: markdown::Settings,
         content: &markdown::Text,
     ) -> Element<'a, Message> {
-        iced::widget::rich_text(content.spans(settings.style))
+        self.sel_text(content.spans(settings.style), select::Kind::Text)
             .size(settings.text_size)
-            .line_height(iced::widget::text::LineHeight::Relative(1.6))
-            .on_link_click(<Self as markdown::Viewer<'a, Message>>::on_link_click)
+            .line_height(iced::widget::text::LineHeight::Relative(1.65))
             .into()
     }
 
     fn rule(&self, _settings: markdown::Settings) -> Element<'a, Message> {
         container(rule::horizontal(1).style(ui::line(self.tokens)))
-            .padding([6, 0])
+            .padding([10, 0])
             .into()
+    }
+
+    fn unordered_list(
+        &self,
+        settings: markdown::Settings,
+        bullets: &'a [markdown::Bullet],
+    ) -> Element<'a, Message> {
+        let tk = self.tokens;
+        let size = settings.text_size;
+        let lh = iced::widget::text::LineHeight::Relative(1.65).to_absolute(size);
+        column(bullets.iter().enumerate().map(|(i, bullet)| {
+            let (items, marker, prefix): (_, Element<'a, Message>, _) = match bullet {
+                markdown::Bullet::Point { items } => (
+                    items,
+                    text("•").size(size).color(tk.text_dim).into(),
+                    "- ".to_string(),
+                ),
+                markdown::Bullet::Task { items, done } => (
+                    items,
+                    container(icons::icon(
+                        if *done { Icon::Check } else { Icon::Maximize },
+                        size.0 * 1.05,
+                        if *done { tk.accent } else { tk.text_dim },
+                    ))
+                    .center_y(lh)
+                    .into(),
+                    format!("- [{}] ", if *done { "x" } else { " " }),
+                ),
+            };
+            row![
+                container(marker)
+                    .width(Length::Fixed(size.0 * 1.1))
+                    .align_x(Alignment::Center),
+                self.list_item(settings, prefix, i == 0, items),
+            ]
+            .spacing(size.0 * 0.45)
+            .into()
+        }))
+        .spacing(settings.spacing * 0.35)
+        .padding(iced::padding::left(size.0 * 0.2))
+        .into()
+    }
+
+    fn ordered_list(
+        &self,
+        settings: markdown::Settings,
+        start: u64,
+        bullets: &'a [markdown::Bullet],
+    ) -> Element<'a, Message> {
+        let tk = self.tokens;
+        let size = settings.text_size;
+        let digits = ((start + bullets.len() as u64).max(1) as f32)
+            .log10()
+            .ceil();
+        column(bullets.iter().enumerate().map(|(i, bullet)| {
+            let items = match bullet {
+                markdown::Bullet::Point { items } | markdown::Bullet::Task { items, .. } => items,
+            };
+            let n = i as u64 + start;
+            row![
+                text(format!("{n}."))
+                    .size(size)
+                    .color(tk.text_dim)
+                    .line_height(iced::widget::text::LineHeight::Relative(1.65))
+                    .align_x(iced::alignment::Horizontal::Right)
+                    .width(size * ((digits / 2.0).ceil() + 1.0)),
+                self.list_item(settings, format!("{n}. "), i == 0, items),
+            ]
+            .spacing(size.0 * 0.45)
+            .into()
+        }))
+        .spacing(settings.spacing * 0.35)
+        .into()
+    }
+
+    fn quote(
+        &self,
+        settings: markdown::Settings,
+        contents: &'a [markdown::Item],
+    ) -> Element<'a, Message> {
+        let depth = self.quote_depth.get();
+        self.quote_depth.set(depth + 1);
+        let body = column(
+            contents
+                .iter()
+                .enumerate()
+                .map(|(i, item)| markdown::item(self, settings, item, i)),
+        )
+        .spacing(settings.spacing.0 * 0.6);
+        self.quote_depth.set(depth);
+        row![rule::vertical(3).style(ui::quote_rule(self.tokens)), body]
+            .height(Length::Shrink)
+            .spacing(settings.spacing.0 * 0.9)
+            .into()
+    }
+
+    fn table(
+        &self,
+        settings: markdown::Settings,
+        columns: &'a [markdown::Column],
+        rows: &'a [markdown::Row],
+    ) -> Element<'a, Message> {
+        self.cells.set(Some((columns.len(), 0)));
+        let t = markdown::table(self, settings, columns, rows);
+        self.cells.set(None);
+        t
     }
 
     fn code_block(
         &self,
         settings: markdown::Settings,
-        _language: Option<&'a str>,
-        _code: &'a str,
+        language: Option<&'a str>,
+        code: &'a str,
         lines: &'a [markdown::Text],
     ) -> Element<'a, Message> {
+        let tk = self.tokens;
         let size = settings.code_size;
-        container(
-            scrollable(
-                container(column(lines.iter().map(|line| {
-                    iced::widget::rich_text(line.spans(settings.style))
-                        .on_link_click(<Self as markdown::Viewer<'a, Message>>::on_link_click)
-                        .font(settings.style.code_block_font)
-                        .size(size)
-                        .into()
-                })))
-                .padding(size),
+        // Todo el bloque es un único texto seleccionable (líneas unidas con saltos).
+        let mut spans: Vec<RSpan> = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if i > 0 {
+                spans.push(iced::advanced::text::Span::new("\n"));
+            }
+            spans.extend(line.spans(settings.style).iter().cloned());
+        }
+        let body = self
+            .sel_text(
+                spans.into(),
+                select::Kind::Code(language.map(str::to_string)),
             )
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::default()
-                    .width(size / 2)
-                    .scroller_width(size / 2),
-            )),
+            .font(settings.style.code_block_font)
+            .size(size)
+            .line_height(iced::widget::text::LineHeight::Relative(1.55))
+            .width(Length::Shrink)
+            .wrapping(iced::widget::text::Wrapping::None);
+        let label = language.unwrap_or("").to_string();
+        let copy = button(
+            row![
+                icons::icon(Icon::Copy, 13.0, tk.text_dim),
+                text(self.lang_copy()).size(11.5),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .style(ui::chip(tk))
+        .padding([3, 7])
+        .on_press(Message::CopyText(code.trim_end_matches('\n').to_string()));
+        // Cabecera (lenguaje + copiar) en su propia fila, encima del código.
+        let top = row![
+            text(label).size(11).color(tk.text_dim),
+            Space::new().width(Length::Fill),
+            copy,
+        ]
+        .align_y(Alignment::Center);
+        let code = scrollable(container(body).padding(iced::Padding {
+            top: size.0 * 0.2,
+            right: size.0 * 1.2,
+            bottom: size.0 * 1.1,
+            left: size.0 * 1.2,
+        }))
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::default()
+                .width(size / 3)
+                .scroller_width(size / 3),
+        ))
+        .width(Length::Fill);
+        container(
+            column![
+                container(top).padding(iced::Padding {
+                    top: 6.0,
+                    right: 8.0,
+                    bottom: 0.0,
+                    left: size.0 * 1.2,
+                }),
+                code,
+            ]
+            .width(Length::Fill),
         )
         .width(Length::Fill)
-        .padding(size / 4)
-        .style(ui::code_box(self.tokens))
+        .style(ui::code_box(tk))
         .into()
     }
 
@@ -385,14 +770,17 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer {
                     .into()
             }
             Some(p) => container(iced::widget::image(p)).max_width(900).into(),
-            None => container(
-                iced::widget::rich_text(alt.spans(settings.style))
-                    .on_link_click(<Self as markdown::Viewer<'a, Message>>::on_link_click),
-            )
-            .padding(settings.spacing.0)
-            .style(ui::code_box(self.tokens))
-            .into(),
+            None => container(self.sel_text(alt.spans(settings.style), select::Kind::Text))
+                .padding(settings.spacing.0)
+                .style(ui::code_box(self.tokens))
+                .into(),
         }
+    }
+}
+
+impl Viewer<'_> {
+    fn lang_copy(&self) -> &'static str {
+        S::CmdCopy.get(self.lang)
     }
 }
 
@@ -433,7 +821,7 @@ fn slug(s: &str) -> String {
 }
 
 impl Folio {
-    fn new(args: Vec<PathBuf>) -> (Self, Task<Message>) {
+    fn new(launch: Launch) -> (Self, Task<Message>) {
         let cfg = Config::load();
         let session = Session::load();
         let store = files::state_dir();
@@ -446,7 +834,6 @@ impl Folio {
             docs: Vec::new(),
             active: 0,
             next_id: 1,
-            untitled_n: 0,
             lang: Lang::resolve(cfg.language),
             cfg,
             session,
@@ -456,7 +843,6 @@ impl Folio {
             tween: None,
             ed_w: 0.0,
             pv_w: 1.0,
-            show_toc: false,
             focus: false,
             search: None,
             palette: None,
@@ -466,12 +852,19 @@ impl Folio {
             confirm_quit: false,
             mmdc: false,
             rendering: HashSet::new(),
+            sel: None,
+            blocks: RefCell::new(Vec::new()),
+            ctx_target: None,
+            ctx: None,
+            menu: None,
+            explorer: Explorer::default(),
+            about: false,
         };
         #[cfg(target_os = "macos")]
         crate::macos::set_lang(s.lang);
-        let default_mode = pref_to_mode(s.cfg.default_mode);
-        for p in args {
-            s.open_doc(p, default_mode);
+        let mut tasks = Vec::new();
+        for r in instance::requests(&launch) {
+            tasks.push(s.handle_request(r));
         }
         if s.docs.is_empty() && s.cfg.restore_session {
             let tabs = s.session.tabs.clone();
@@ -498,10 +891,87 @@ impl Folio {
         }
         s.active = s.active.min(s.docs.len() - 1);
         s.snap_layout();
-        (
-            s,
-            Task::perform(async { diagram::mmdc_available() }, Message::MmdcChecked),
-        )
+        s.sync_explorer();
+        tasks.push(Task::perform(
+            async { diagram::mmdc_available() },
+            Message::MmdcChecked,
+        ));
+        (s, Task::batch(tasks))
+    }
+
+    /// Atiende lo que pide la línea de comandos (al arrancar o desde otro lanzamiento).
+    fn handle_request(&mut self, r: Request) -> Task<Message> {
+        let default = pref_to_mode(self.cfg.default_mode);
+        match r {
+            Request::Open { path, line, mode } => {
+                self.open_doc(path, mode.map(pref_to_mode).unwrap_or(default));
+                if let Some(mode) = mode {
+                    let m = pref_to_mode(mode);
+                    if self.doc().mode != m {
+                        self.doc_mut().mode = m;
+                    }
+                }
+                if self.doc().mode.shows_editor() {
+                    self.doc_mut().ensure_editor();
+                }
+                if let Some(line) = line {
+                    return self.goto_heading(line.saturating_sub(1));
+                }
+            }
+            Request::Folder(p) => self.set_workspace(p),
+            Request::New { mode, text } => {
+                let m = mode.map(pref_to_mode).unwrap_or(ViewMode::Edit);
+                self.new_untitled(m);
+                if m.shows_editor() {
+                    self.doc_mut().ensure_editor();
+                }
+                if let Some(t) = text {
+                    self.doc_mut().insert_text(&t, Instant::now());
+                    self.doc_mut().refresh(true);
+                    self.doc_mut().goto_line(0);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Muestra una carpeta en el explorador.
+    fn set_workspace(&mut self, p: PathBuf) {
+        let p = std::fs::canonicalize(&p).unwrap_or(p);
+        self.session.workspace = Some(p);
+        self.session.sidebar = SidebarPref::Explorer;
+        self.sync_explorer();
+        self.session.save();
+    }
+
+    /// Carpeta que muestra el explorador: la abierta o, si no hay, la del documento.
+    fn workspace(&self) -> Option<PathBuf> {
+        self.session
+            .workspace
+            .clone()
+            .filter(|p| p.is_dir())
+            .or_else(|| {
+                self.docs
+                    .get(self.active)?
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .map(Path::to_path_buf)
+            })
+    }
+
+    /// Carga la carpeta del explorador y despliega la ruta del documento activo.
+    fn sync_explorer(&mut self) {
+        if self.session.sidebar != SidebarPref::Explorer {
+            return;
+        }
+        let Some(root) = self.workspace() else {
+            return;
+        };
+        self.explorer.ensure(&root);
+        if let Some(p) = self.docs.get(self.active).and_then(|d| d.path.clone()) {
+            self.explorer.reveal(&root, &p);
+        }
     }
 
     // ------------------------------------------------------------ utilidades
@@ -537,10 +1007,9 @@ impl Folio {
     }
 
     fn new_untitled(&mut self, mode: ViewMode) {
-        self.untitled_n += 1;
+        let n = lowest_free(self.docs.iter().map(|d| d.untitled));
         let id = self.new_id();
-        self.docs
-            .push(Document::untitled(id, self.untitled_n, mode));
+        self.docs.push(Document::untitled(id, n, mode));
         self.active = self.docs.len() - 1;
     }
 
@@ -859,6 +1328,16 @@ impl Folio {
             Cmd::ZoomIn => Message::Zoom(0.1),
             Cmd::ZoomOut => Message::Zoom(-0.1),
             Cmd::ZoomReset => Message::Zoom(0.0),
+            Cmd::OpenFolder => Message::OpenFolderDialog,
+            Cmd::Quit => Message::Close,
+            Cmd::Cut => Message::EditOp(EditOp::Cut),
+            Cmd::Copy => Message::EditOp(EditOp::Copy),
+            Cmd::CopyMarkdown => Message::EditOp(EditOp::CopyMarkdown),
+            Cmd::Paste => Message::EditOp(EditOp::Paste),
+            Cmd::SelectAll => Message::EditOp(EditOp::SelectAll),
+            Cmd::Sidebar => Message::ToggleSidebar,
+            Cmd::Explorer => Message::ShowPanel(SidebarPref::Explorer),
+            Cmd::About => Message::ToggleAbout,
         };
         self.update(m)
     }
@@ -869,14 +1348,24 @@ impl Folio {
     }
 
     fn on_edit_done(&mut self) -> Task<Message> {
+        self.sel = None;
         if self.search.is_some() {
             self.recompute_search();
         }
         self.sync_preview()
     }
 
-    fn on_key(&mut self, key: Key, mods: Modifiers) -> Task<Message> {
+    fn on_key(&mut self, key: Key, mods: Modifiers, captured: bool) -> Task<Message> {
         if matches!(key, Key::Named(Named::Escape)) {
+            if self.ctx.is_some() || self.menu.is_some() {
+                self.ctx = None;
+                self.menu = None;
+                return Task::none();
+            }
+            if self.about {
+                self.about = false;
+                return Task::none();
+            }
             if self.settings {
                 self.settings = false;
                 return Task::none();
@@ -890,6 +1379,7 @@ impl Folio {
             if self.focus {
                 return self.update(Message::ToggleFocus);
             }
+            self.sel = None;
             return Task::none();
         }
         if self.palette.is_some() {
@@ -914,8 +1404,24 @@ impl Folio {
             Key::Character(c) => c.to_lowercase(),
             _ => return Task::none(),
         };
+        // Portapapeles: solo si el editor o un campo de texto no la han usado ya.
+        if !captured {
+            let op = match (ch.as_str(), shift) {
+                ("c", false) => Some(EditOp::Copy),
+                ("c", true) => Some(EditOp::CopyMarkdown),
+                ("x", false) => Some(EditOp::Cut),
+                ("v", false) => Some(EditOp::Paste),
+                ("a", false) => Some(EditOp::SelectAll),
+                _ => None,
+            };
+            if let Some(op) = op {
+                return self.edit_op(op);
+            }
+        }
         let m = match (ch.as_str(), shift) {
             ("o", false) => Message::OpenDialog,
+            ("q", false) => Message::Close,
+            ("b", true) => Message::ToggleSidebar,
             ("o", true) => Message::ToggleToc,
             ("t", false) | ("n", false) => Message::NewTab,
             ("w", _) => Message::CloseTab(self.active),
@@ -991,6 +1497,8 @@ impl Folio {
             Message::SelectTab(i) => {
                 if i < self.docs.len() {
                     self.active = i;
+                    self.sel = None;
+                    self.sync_explorer();
                     self.confirm_close = None;
                     self.snap_layout();
                     self.save_session();
@@ -1056,6 +1564,7 @@ impl Folio {
             }
             Message::SavedAs(None) => {}
             Message::FileChanged(id) => {
+                self.sel = None;
                 let store = self.store.clone();
                 if let Some(i) = self.docs.iter().position(|d| d.id == id) {
                     self.docs[i].on_disk_change(&store, now);
@@ -1164,7 +1673,9 @@ impl Folio {
                 };
                 return self.set_view_mode(m);
             }
-            Message::ToggleToc => self.show_toc = !self.show_toc,
+            Message::ToggleToc => {
+                return self.update(Message::ShowPanel(SidebarPref::Outline));
+            }
             Message::ToggleFocus => {
                 self.focus = !self.focus;
                 return window::oldest().and_then({
@@ -1329,6 +1840,8 @@ impl Folio {
             }
             Message::Run(c) => {
                 self.palette = None;
+                self.menu = None;
+                self.ctx = None;
                 return self.run_cmd(c);
             }
 
@@ -1441,26 +1954,36 @@ impl Folio {
             }
 
             // ---- otros
-            Message::Incoming(paths) => {
-                let m = pref_to_mode(self.cfg.default_mode);
-                for p in paths {
-                    self.open_doc(p, m);
-                }
+            Message::Incoming(reqs) => {
+                let mut tasks: Vec<Task<Message>> =
+                    reqs.into_iter().map(|r| self.handle_request(r)).collect();
+                self.sel = None;
                 self.snap_layout();
+                self.sync_explorer();
                 self.save_session();
-                return Task::batch([
+                tasks.extend([
                     self.after_navigation(),
                     self.request_diagrams(),
                     window::oldest().and_then(|id| {
                         Task::batch([window::minimize(id, false), window::gain_focus(id)])
                     }),
                 ]);
+                return Task::batch(tasks);
             }
             #[cfg(target_os = "macos")]
             Message::Mac(ev) => {
                 use crate::macos::{Action, Event as MacEvent};
                 return match ev {
-                    MacEvent::Open(paths) => self.update(Message::Incoming(paths)),
+                    MacEvent::Open(paths) => self.update(Message::Incoming(
+                        paths
+                            .into_iter()
+                            .map(|path| Request::Open {
+                                path,
+                                line: None,
+                                mode: None,
+                            })
+                            .collect(),
+                    )),
                     MacEvent::Menu(Action::Cmd(c)) => self.run_cmd(c),
                     MacEvent::Menu(Action::Quit) => self.try_quit(),
                     MacEvent::Menu(Action::NextTab) => self.update(Message::CycleTab(1)),
@@ -1468,7 +1991,309 @@ impl Folio {
                 };
             }
             Message::LinkClicked(url) => return self.open_link(&url),
-            Message::Key(key, mods) => return self.on_key(key, mods),
+            Message::Key(key, mods, captured) => return self.on_key(key, mods, captured),
+
+            // ---- selección y portapapeles
+            Message::Sel(ev) => return self.on_select(ev),
+            Message::MouseUp => {
+                if let Some(s) = &mut self.sel {
+                    s.dragging = false;
+                    if s.is_empty() {
+                        self.sel = None;
+                    } else {
+                        let t = self.preview_text(false);
+                        if !t.is_empty() {
+                            return iced::clipboard::write_primary(t);
+                        }
+                    }
+                }
+            }
+            Message::ClearSelection => {
+                self.sel = None;
+                self.ctx = None;
+                self.menu = None;
+            }
+            Message::CopyText(t) => {
+                let m = self.tr(S::Copied);
+                self.say(m);
+                return iced::clipboard::write(t);
+            }
+            Message::CopyLink(url) => {
+                self.ctx = None;
+                return self.update(Message::CopyText(url));
+            }
+            Message::EditorContext => self.ctx_target = Some(CtxTarget::Editor),
+            Message::PreviewContext => {
+                if self.ctx_target.is_none() {
+                    self.ctx_target = Some(CtxTarget::Preview { link: None });
+                }
+            }
+            Message::ContextAt(pos, size) => {
+                self.menu = None;
+                let Some(target) = self.ctx_target.take() else {
+                    self.ctx = None;
+                    return Task::none();
+                };
+                let n = self.context_entries(&target, false);
+                let h: f32 = n.iter().map(Entry::height).sum::<f32>() + 12.0;
+                let pos = Point::new(
+                    pos.x.min(size.width - MENU_W - 6.0).max(4.0),
+                    pos.y.min(size.height - h - 6.0).max(4.0),
+                );
+                self.ctx = Some(ContextMenu {
+                    pos,
+                    target,
+                    can_paste: false,
+                });
+                return iced::clipboard::read().map(Message::ClipboardProbe);
+            }
+            Message::ClipboardProbe(t) => {
+                if let Some(c) = &mut self.ctx {
+                    c.can_paste = t.is_some_and(|t| !t.is_empty());
+                }
+            }
+            Message::PasteText(Some(t)) => {
+                if !t.is_empty() {
+                    if !self.editing() {
+                        let task = self.set_view_mode(ViewMode::Edit);
+                        self.doc_mut().insert_text(&t, now);
+                        return Task::batch([task, self.on_edit_done()]);
+                    }
+                    self.doc_mut().insert_text(&t, now);
+                    return Task::batch([self.on_edit_done(), self.focus_editor()]);
+                }
+            }
+            Message::PasteText(None) => {}
+            Message::EditOp(op) => return self.edit_op(op),
+            Message::CloseMenus => {
+                self.ctx = None;
+                self.menu = None;
+                self.ctx_target = None;
+            }
+            Message::OpenMenu(id) => {
+                self.ctx = None;
+                self.menu = if self.menu == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
+            }
+            Message::HoverMenu(id) => {
+                if self.menu.is_some() {
+                    self.menu = Some(id);
+                }
+            }
+
+            // ---- barra lateral
+            Message::ShowPanel(p) => {
+                self.session.sidebar = if self.session.sidebar == p {
+                    SidebarPref::Hidden
+                } else {
+                    p
+                };
+                self.sync_explorer();
+                self.session.save();
+            }
+            Message::ToggleSidebar => {
+                self.session.sidebar = match self.session.sidebar {
+                    SidebarPref::Hidden => SidebarPref::Explorer,
+                    _ => SidebarPref::Hidden,
+                };
+                self.sync_explorer();
+                self.session.save();
+            }
+            Message::OpenFolderDialog => {
+                self.menu = None;
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .pick_folder()
+                            .await
+                            .map(|f| f.path().to_path_buf())
+                    },
+                    Message::FolderPicked,
+                );
+            }
+            Message::FolderPicked(Some(p)) => self.set_workspace(p),
+            Message::FolderPicked(None) => {}
+            Message::CloseFolder => {
+                self.session.workspace = None;
+                self.explorer = Explorer::default();
+                self.sync_explorer();
+                self.session.save();
+            }
+            Message::TreeToggle(p) => {
+                self.explorer.toggle(&p);
+                if let Some(root) = self.workspace() {
+                    self.explorer.ensure(&root);
+                }
+            }
+            Message::TreeRefresh => {
+                self.explorer.refresh();
+                self.sync_explorer();
+            }
+            Message::TreeCollapse => self.explorer.collapse_all(),
+            Message::ToggleAbout => {
+                self.menu = None;
+                self.about = !self.about;
+            }
+            Message::OpenRepo => {
+                self.menu = None;
+                open_external_url(REPO_URL);
+            }
+        }
+        Task::none()
+    }
+
+    /// Clic o arrastre sobre el texto de la vista de lectura.
+    fn on_select(&mut self, ev: SelEvent) -> Task<Message> {
+        match ev {
+            SelEvent::Press {
+                block,
+                offset,
+                clicks,
+                extend,
+            } => {
+                self.ctx = None;
+                self.menu = None;
+                let text = self
+                    .blocks
+                    .borrow()
+                    .get(block)
+                    .map(select::Block::text)
+                    .unwrap_or_default();
+                self.sel = Some(match clicks {
+                    2 => {
+                        let (a, b) = select::word_at(&text, offset);
+                        Selection {
+                            anchor: (block, a),
+                            focus: (block, b),
+                            dragging: false,
+                        }
+                    }
+                    3 => Selection {
+                        anchor: (block, 0),
+                        focus: (block, text.len()),
+                        dragging: false,
+                    },
+                    _ => match self.sel {
+                        Some(mut s) if extend => {
+                            s.focus = (block, offset);
+                            s.dragging = true;
+                            s
+                        }
+                        _ => Selection::at((block, offset)),
+                    },
+                });
+            }
+            SelEvent::Drag { block, offset } => {
+                if let Some(s) = &mut self.sel {
+                    if s.dragging {
+                        s.focus = (block, offset);
+                    }
+                }
+            }
+            SelEvent::Context { link } => {
+                self.ctx_target = Some(CtxTarget::Preview { link });
+            }
+        }
+        Task::none()
+    }
+
+    /// Texto seleccionado en la vista de lectura (plano o como Markdown).
+    fn preview_text(&self, as_markdown: bool) -> String {
+        let Some(sel) = self.sel.filter(|s| !s.is_empty()) else {
+            return String::new();
+        };
+        let blocks = self.blocks.borrow();
+        if as_markdown {
+            select::markdown(&blocks, &sel)
+        } else {
+            select::plain(&blocks, &sel)
+        }
+    }
+
+    fn editor_selection(&self) -> Option<String> {
+        if !self.doc().has_editor() || !self.doc().mode.shows_editor() {
+            return None;
+        }
+        self.doc().editor.selection().filter(|s| !s.is_empty())
+    }
+
+    /// Dónde actúan copiar, pegar o seleccionar todo cuando no hay menú contextual.
+    fn default_target(&self) -> CtxTarget {
+        let preview_sel = self.sel.is_some_and(|s| !s.is_empty());
+        if !self.doc().mode.shows_editor() || preview_sel {
+            CtxTarget::Preview { link: None }
+        } else {
+            CtxTarget::Editor
+        }
+    }
+
+    fn edit_op(&mut self, op: EditOp) -> Task<Message> {
+        self.menu = None;
+        let target = self
+            .ctx
+            .take()
+            .map(|c| c.target)
+            .unwrap_or_else(|| self.default_target());
+        let now = Instant::now();
+        let on_editor = target == CtxTarget::Editor;
+        match op {
+            EditOp::Copy | EditOp::CopyMarkdown => {
+                let t = if on_editor {
+                    self.editor_selection().unwrap_or_default()
+                } else {
+                    self.preview_text(op == EditOp::CopyMarkdown)
+                };
+                if !t.is_empty() {
+                    return self.update(Message::CopyText(t));
+                }
+            }
+            EditOp::Cut => {
+                if let Some(t) = self.editor_selection() {
+                    self.doc_mut()
+                        .perform(Action::Edit(text_editor::Edit::Delete), now);
+                    return Task::batch([
+                        iced::clipboard::write(t),
+                        self.on_edit_done(),
+                        self.focus_editor(),
+                    ]);
+                }
+            }
+            EditOp::Paste => return iced::clipboard::read().map(Message::PasteText),
+            EditOp::SelectAll => {
+                if on_editor {
+                    self.doc_mut().perform(Action::SelectAll, now);
+                    return self.focus_editor();
+                }
+                let blocks = self.blocks.borrow();
+                if let Some(last) = blocks.last() {
+                    self.sel = Some(Selection {
+                        anchor: (0, 0),
+                        focus: (blocks.len() - 1, last.text().len()),
+                        dragging: false,
+                    });
+                }
+            }
+            EditOp::FindSelection => {
+                let t = if on_editor {
+                    self.editor_selection().unwrap_or_default()
+                } else {
+                    self.preview_text(false)
+                };
+                let q: String = t
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .take(120)
+                    .collect();
+                let open = self.update(Message::OpenSearch);
+                let set = self.update(Message::SearchQuery(q));
+                return Task::batch([open, set]);
+            }
         }
         Task::none()
     }
@@ -1601,11 +2426,14 @@ impl Folio {
     // ------------------------------------------------------------ suscripciones
 
     fn subscription(&self) -> Subscription<Message> {
-        let events = event::listen_with(|ev, _status, _id| match ev {
-            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                Some(Message::Key(key, modifiers))
-            }
+        let events = event::listen_with(|ev, status, _id| match ev {
+            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => Some(
+                Message::Key(key, modifiers, status == event::Status::Captured),
+            ),
             Event::Window(window::Event::FileDropped(p)) => Some(Message::Dropped(p)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                Some(Message::MouseUp)
+            }
             _ => None,
         });
         let mut subs = vec![events];
@@ -1649,40 +2477,73 @@ impl Folio {
                 .on_press(Message::Drag)
                 .on_double_click(Message::ToggleMaximize)
         };
+        let title = container(text(name).size(12.5).color(tk.text_dim))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center);
         if NATIVE_CHROME {
-            // Los semáforos los pone macOS encima; el título va centrado, como en el sistema.
-            let title = container(text(name).size(12.5).color(tk.text_dim))
-                .width(Length::Fill)
-                .align_x(Alignment::Center)
-                .padding(
-                    iced::Padding::new(7.0)
-                        .left(TRAFFIC_LIGHTS)
-                        .right(TRAFFIC_LIGHTS),
-                );
-            return container(drag(title.into()))
-                .width(Length::Fill)
-                .style(ui::bar(tk))
-                .into();
+            // Los semáforos los pone macOS encima y los menús van en la barra del sistema.
+            return container(drag(
+                container(title)
+                    .padding(iced::padding::left(TRAFFIC_LIGHTS).right(TRAFFIC_LIGHTS))
+                    .into(),
+            ))
+            .width(Length::Fill)
+            .height(Length::Fixed(TITLEBAR_H))
+            .style(ui::side(tk))
+            .into();
         }
-        let btn = |label: &'static str, m: Message| {
-            button(text(label).size(13))
-                .style(ui::flat(tk, false))
-                .padding([3, 12])
-                .on_press(m)
+        let win = |i: Icon, m: Message| {
+            button(
+                container(icons::icon(i, 15.0, tk.text_dim))
+                    .center_x(Length::Fixed(34.0))
+                    .center_y(Length::Fixed(26.0)),
+            )
+            .style(ui::menu_title(tk, false))
+            .padding(0)
+            .on_press(m)
         };
+        let mut menus = row![].spacing(MENU_GAP).align_y(Alignment::Center);
+        for id in MenuId::ALL {
+            let label = self.tr(id.label());
+            menus = menus.push(
+                mouse_area(
+                    button(
+                        text(label)
+                            .size(13)
+                            .width(Length::Fill)
+                            .align_x(Alignment::Center),
+                    )
+                    .style(ui::menu_title(tk, self.menu == Some(id)))
+                    .padding([4, 0])
+                    .width(Length::Fixed(menu_title_w(label)))
+                    .on_press(Message::OpenMenu(id)),
+                )
+                .on_enter(Message::HoverMenu(id)),
+            );
+        }
         let bar = row![
-            drag(
-                container(text(name).size(12.5).color(tk.text_dim))
-                    .width(Length::Fill)
-                    .padding([7, 14])
-                    .into()
-            ),
-            btn("—", Message::Minimize),
-            btn("▢", Message::ToggleMaximize),
-            btn("✕", Message::Close),
+            container(icons::icon(Icon::Logo, 18.0, tk.accent))
+                .center_x(Length::Fixed(LOGO_W))
+                .center_y(Length::Fill),
+            menus,
+            drag(title.into()),
+            row![
+                win(Icon::Minimize, Message::Minimize),
+                win(Icon::Maximize, Message::ToggleMaximize),
+                win(Icon::Close, Message::Close),
+            ]
+            .spacing(2)
+            .padding(iced::padding::right(6)),
         ]
-        .align_y(Alignment::Center);
-        container(bar).width(Length::Fill).style(ui::bar(tk)).into()
+        .align_y(Alignment::Center)
+        .height(Length::Fill);
+        container(bar)
+            .width(Length::Fill)
+            .height(Length::Fixed(TITLEBAR_H))
+            .style(ui::side(tk))
+            .into()
     }
 
     fn tabbar(&self) -> Element<'_, Message> {
@@ -1690,73 +2551,149 @@ impl Folio {
         let mut tabs = row![].spacing(2).align_y(Alignment::End);
         for (i, d) in self.docs.iter().enumerate() {
             let active = i == self.active;
-            let mark = if d.conflict.is_some() {
-                "⚠ "
+            let (mark, mark_color) = if d.conflict.is_some() {
+                ("⚠", tk.warning)
             } else if d.dirty {
-                "● "
+                ("●", tk.text_dim)
             } else {
-                ""
+                ("", tk.text_dim)
             };
-            let label = format!("{mark}{}", shorten(&self.tab_title(d), 17));
+            let fg = if active { tk.text } else { tk.text_dim };
+            let label = row![
+                icons::icon(
+                    Icon::File,
+                    14.0,
+                    if active { tk.accent } else { tk.text_dim }
+                ),
+                text(shorten(&self.tab_title(d), 18))
+                    .size(13)
+                    .color(fg)
+                    .wrapping(text::Wrapping::None)
+                    .width(Length::Fill),
+                text(mark).size(10).color(mark_color),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center);
             let tab = row![
-                button(text(label).size(13).wrapping(text::Wrapping::None))
-                    .style(ui::flat(tk, false))
-                    .padding([5, 10])
-                    .width(Length::Fixed(150.0))
+                button(label)
+                    .style(ui::menu_title(tk, false))
+                    .padding([5, 8])
+                    .width(Length::Fixed(164.0))
                     .on_press(Message::SelectTab(i)),
-                button(text("×").size(14))
-                    .style(ui::flat(tk, false))
-                    .padding([2, 6])
+                button(icons::icon(Icon::Close, 13.0, tk.text_dim))
+                    .style(ui::menu_title(tk, false))
+                    .padding(3)
                     .on_press(Message::CloseTab(i)),
             ]
+            .spacing(2)
             .align_y(Alignment::Center);
             tabs = tabs.push(
                 container(tab)
-                    .padding([2, 4])
-                    .style(ui::tab_box(tk, active)),
+                    .padding(iced::padding::left(3).right(5).top(3).bottom(3))
+                    .style(ui::tab(tk, active)),
             );
         }
         let tabs = scrollable(tabs).direction(scrollable::Direction::Horizontal(
             scrollable::Scrollbar::new().width(0).scroller_width(0),
         ));
-        let mode = self.doc().mode;
-        let seg = |label: &'static str, m: ViewMode| {
-            button(text(label).size(12.5))
-                .style(ui::flat(tk, mode == m))
-                .padding([3, 10])
-                .on_press(Message::SetMode(m))
-        };
-        let right = row![
-            seg(self.tr(S::Read), ViewMode::Read),
-            seg(self.tr(S::Edit), ViewMode::Edit),
-            seg(self.tr(S::Split), ViewMode::Split),
-            Space::new().width(6),
-            button(text("⚙").size(14))
-                .style(ui::flat(tk, self.settings))
-                .padding([2, 8])
-                .on_press(Message::ToggleSettings),
-            button(text("☰").size(14))
-                .style(ui::flat(tk, self.show_toc))
-                .padding([2, 8])
-                .on_press(Message::ToggleToc),
-        ]
-        .spacing(2)
-        .align_y(Alignment::Center);
         container(
             row![
-                tabs.width(Length::Fill),
-                button(text("+").size(16))
-                    .style(ui::flat(tk, false))
-                    .padding([1, 9])
+                tabs.width(Length::Shrink),
+                button(icons::icon(Icon::Plus, 15.0, tk.text_dim))
+                    .style(ui::menu_title(tk, false))
+                    .padding(5)
                     .on_press(Message::NewTab),
-                right,
+                Space::new().width(Length::Fill),
             ]
-            .spacing(6)
+            .spacing(4)
             .align_y(Alignment::Center)
-            .padding([4, 8]),
+            .padding(iced::padding::left(8).right(8).top(6)),
         )
-        .style(ui::bar(tk))
+        .style(ui::side(tk))
         .width(Length::Fill)
+        .into()
+    }
+
+    /// Cabecera del documento: ruta a la izquierda y modo de vista a la derecha.
+    fn doc_header(&self) -> Element<'_, Message> {
+        let tk = self.tokens;
+        let d = self.doc();
+        let mut crumbs = row![].spacing(6).align_y(Alignment::Center);
+        let parts: Vec<String> = match &d.path {
+            Some(p) => {
+                let root = self.workspace();
+                let shown = root
+                    .as_deref()
+                    .and_then(|r| p.strip_prefix(r.parent().unwrap_or(r)).ok())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| {
+                        p.iter()
+                            .rev()
+                            .take(3)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .collect()
+                    });
+                shown
+                    .iter()
+                    .map(|c| c.to_string_lossy().into_owned())
+                    .collect()
+            }
+            None => vec![self.tab_title(d)],
+        };
+        let last = parts.len().saturating_sub(1);
+        for (i, part) in parts.into_iter().enumerate() {
+            if i > 0 {
+                crumbs = crumbs.push(icons::icon(Icon::ChevronRight, 12.0, tk.text_dim));
+            }
+            crumbs = crumbs.push(
+                text(part)
+                    .size(12.5)
+                    .color(if i == last { tk.text } else { tk.text_dim })
+                    .wrapping(text::Wrapping::None),
+            );
+        }
+        let mode = d.mode;
+        let seg = |i: Icon, label: &'static str, m: ViewMode| {
+            let on = mode == m;
+            button(
+                row![
+                    icons::icon(i, 14.0, if on { tk.text } else { tk.text_dim }),
+                    text(label).size(12.5),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .style(ui::segment(tk, on))
+            .padding([3, 10])
+            .on_press(Message::SetMode(m))
+        };
+        let modes = container(
+            row![
+                seg(Icon::Book, self.tr(S::Read), ViewMode::Read),
+                seg(Icon::Pencil, self.tr(S::Edit), ViewMode::Edit),
+                seg(Icon::Columns, self.tr(S::Split), ViewMode::Split),
+            ]
+            .spacing(2),
+        )
+        .padding(2)
+        .style(ui::segmented(tk));
+        container(
+            row![
+                scrollable(crumbs)
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::new().width(0).scroller_width(0),
+                    ))
+                    .width(Length::Fill),
+                modes,
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 16])
+        .width(Length::Fill)
+        .style(ui::page(tk))
         .into()
     }
 
@@ -1940,40 +2877,322 @@ impl Folio {
         )
         .padding([4, 14])
         .width(Length::Fill)
-        .style(ui::bar(tk))
+        .style(ui::side(tk))
         .into()
     }
 
-    fn toc_panel(&self) -> Element<'_, Message> {
+    fn activity_bar(&self) -> Element<'_, Message> {
+        let tk = self.tokens;
+        let item = |i: Icon, tip: S, on: bool, m: Message| -> Element<'_, Message> {
+            let b = row![
+                container(Space::new().width(2).height(20)).style(ui::accent_bar(tk, on)),
+                button(
+                    container(icons::icon(i, 20.0, if on { tk.text } else { tk.text_dim }))
+                        .center_x(Length::Fixed(36.0))
+                        .center_y(Length::Fixed(36.0)),
+                )
+                .style(ui::activity(tk))
+                .padding(0)
+                .on_press(m),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center);
+            iced::widget::tooltip(
+                b,
+                container(text(self.tr(tip)).size(12))
+                    .padding([4, 8])
+                    .style(ui::menu(tk)),
+                iced::widget::tooltip::Position::Right,
+            )
+            .gap(2)
+            .into()
+        };
+        let side = self.session.sidebar;
+        container(
+            column![
+                item(
+                    Icon::Files,
+                    S::Explorer,
+                    side == SidebarPref::Explorer,
+                    Message::ShowPanel(SidebarPref::Explorer)
+                ),
+                item(
+                    Icon::Outline,
+                    S::Contents,
+                    side == SidebarPref::Outline,
+                    Message::ShowPanel(SidebarPref::Outline)
+                ),
+                item(
+                    Icon::Search,
+                    S::CmdFind,
+                    self.search.is_some(),
+                    Message::OpenSearch
+                ),
+                Space::new().height(Length::Fill),
+                item(
+                    Icon::Settings,
+                    S::Settings,
+                    self.settings,
+                    Message::ToggleSettings
+                ),
+            ]
+            .spacing(4)
+            .padding(iced::padding::top(8).bottom(10)),
+        )
+        .width(Length::Fixed(ACTIVITY_W))
+        .height(Length::Fill)
+        .style(ui::side(tk))
+        .into()
+    }
+
+    /// Título de una sección de la barra lateral, con sus acciones a la derecha.
+    fn side_header<'a>(
+        &self,
+        title: String,
+        actions: Vec<(Icon, S, Message)>,
+    ) -> Element<'a, Message> {
+        let tk = self.tokens;
+        let mut r = row![text(title)
+            .size(11.5)
+            .color(tk.text_dim)
+            .font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..theme::UI_FONT
+            })
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill)]
+        .spacing(2)
+        .align_y(Alignment::Center);
+        for (i, tip, m) in actions {
+            r = r.push(
+                self.tip(
+                    button(icons::icon(i, 15.0, tk.text_dim))
+                        .style(ui::menu_title(tk, false))
+                        .padding(3)
+                        .on_press(m),
+                    tip,
+                ),
+            );
+        }
+        container(r)
+            .padding(iced::padding::left(14).right(8).top(10).bottom(4))
+            .into()
+    }
+
+    /// Texto de ayuda al pasar el ratón por un botón de icono.
+    fn tip<'a>(&self, content: impl Into<Element<'a, Message>>, s: S) -> Element<'a, Message> {
+        let tk = self.tokens;
+        iced::widget::tooltip(
+            content,
+            container(text(self.tr(s)).size(12))
+                .padding([4, 8])
+                .style(ui::menu(tk)),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .gap(4)
+        .into()
+    }
+
+    fn sidebar(&self) -> Option<Element<'_, Message>> {
+        let body = match self.session.sidebar {
+            SidebarPref::Hidden => return None,
+            SidebarPref::Explorer => self.explorer_panel(),
+            SidebarPref::Outline => self.outline_panel(),
+        };
+        let tk = self.tokens;
+        Some(
+            row![
+                container(body)
+                    .width(Length::Fixed(SIDEBAR_W))
+                    .height(Length::Fill)
+                    .style(ui::side(tk)),
+                rule::vertical(1).style(ui::line(tk)),
+            ]
+            .into(),
+        )
+    }
+
+    fn explorer_panel(&self) -> Element<'_, Message> {
+        let tk = self.tokens;
+        let mut col = column![].spacing(1);
+        // Editores abiertos.
+        col = col.push(self.side_header(self.tr(S::OpenEditors).to_uppercase(), vec![]));
+        let mut open = column![].spacing(1).padding([0, 6]);
+        for (i, d) in self.docs.iter().enumerate() {
+            let active = i == self.active;
+            open = open.push(
+                button(
+                    row![
+                        icons::icon(
+                            Icon::File,
+                            15.0,
+                            if active { tk.accent } else { tk.text_dim }
+                        ),
+                        text(self.tab_title(d))
+                            .size(13)
+                            .wrapping(text::Wrapping::None)
+                            .width(Length::Fill),
+                        text(if d.dirty { "●" } else { "" })
+                            .size(9)
+                            .color(tk.text_dim),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .style(ui::row_item(tk, active))
+                .padding([4, 8])
+                .width(Length::Fill)
+                .on_press(Message::SelectTab(i)),
+            );
+        }
+        col = col.push(open);
+        // Carpeta.
+        match self.workspace() {
+            None => {
+                col = col.push(self.side_header(self.tr(S::Explorer).to_uppercase(), vec![]));
+                col = col.push(
+                    column![
+                        text(self.tr(S::NoFolder)).size(13).color(tk.text),
+                        text(self.tr(S::NoFolderHint)).size(12.5).color(tk.text_dim),
+                        button(
+                            row![
+                                icons::icon(Icon::OpenFolder, 15.0, iced::Color::WHITE),
+                                text(self.tr(S::OpenFolder)).size(13),
+                            ]
+                            .spacing(8)
+                            .align_y(Alignment::Center),
+                        )
+                        .style(ui::solid(tk))
+                        .padding([6, 12])
+                        .on_press(Message::OpenFolderDialog),
+                    ]
+                    .spacing(8)
+                    .padding([6, 14]),
+                );
+            }
+            Some(root) => {
+                let name = root
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_uppercase())
+                    .unwrap_or_else(|| root.to_string_lossy().into_owned());
+                let mut actions = vec![
+                    (Icon::OpenFolder, S::OpenFolder, Message::OpenFolderDialog),
+                    (Icon::Refresh, S::Refresh, Message::TreeRefresh),
+                    (Icon::Collapse, S::CollapseAll, Message::TreeCollapse),
+                ];
+                if self.session.workspace.is_some() {
+                    actions.push((Icon::Close, S::CloseFolder, Message::CloseFolder));
+                }
+                col = col.push(self.side_header(name, actions));
+                let mut tree = column![].spacing(1).padding([0, 6]);
+                let rows = self.explorer.rows(&root);
+                if rows.is_empty() {
+                    tree = tree.push(
+                        container(text(self.tr(S::EmptyFolder)).size(12.5).color(tk.text_dim))
+                            .padding([4, 10]),
+                    );
+                }
+                let current = self.doc().path.as_deref();
+                for r in rows {
+                    let e = r.entry;
+                    let active = current == Some(e.path.as_path());
+                    let lead: Element<'_, Message> = if e.dir {
+                        icons::icon(
+                            if r.open {
+                                Icon::ChevronDown
+                            } else {
+                                Icon::ChevronRight
+                            },
+                            13.0,
+                            tk.text_dim,
+                        )
+                    } else {
+                        Space::new().width(13).into()
+                    };
+                    let kind = if e.dir {
+                        icons::icon(
+                            if r.open {
+                                Icon::FolderOpen
+                            } else {
+                                Icon::Folder
+                            },
+                            15.0,
+                            tk.text_dim,
+                        )
+                    } else {
+                        icons::icon(
+                            Icon::File,
+                            15.0,
+                            if active { tk.accent } else { tk.text_dim },
+                        )
+                    };
+                    let msg = if e.dir {
+                        Message::TreeToggle(e.path.clone())
+                    } else {
+                        Message::OpenPath(e.path.clone())
+                    };
+                    tree = tree.push(
+                        button(
+                            row![
+                                Space::new().width(r.depth as f32 * 14.0),
+                                lead,
+                                kind,
+                                text(e.name.clone()).size(13).wrapping(text::Wrapping::None),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        )
+                        .style(ui::row_item(tk, active))
+                        .padding([3, 6])
+                        .width(Length::Fill)
+                        .on_press(msg),
+                    );
+                }
+                col = col.push(tree);
+            }
+        }
+        scrollable(col.padding(iced::padding::bottom(12)))
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).scroller_width(4),
+            ))
+            .height(Length::Fill)
+            .into()
+    }
+
+    fn outline_panel(&self) -> Element<'_, Message> {
         let tk = self.tokens;
         let d = self.doc();
-        let mut col = column![text(self.tr(S::Contents)).size(12).color(tk.text_dim)]
-            .spacing(2)
-            .padding([10, 8]);
+        let mut col = column![self.side_header(self.tr(S::Contents).to_uppercase(), vec![])];
+        let mut list = column![].spacing(1).padding([0, 6]);
+        if d.toc.is_empty() {
+            list = list.push(
+                container(text(self.tr(S::NoHeadings)).size(12.5).color(tk.text_dim))
+                    .padding([4, 10]),
+            );
+        }
         let min = d.toc.iter().map(|h| h.level).min().unwrap_or(1);
         for h in &d.toc {
-            let indent = (h.level - min) as f32 * 12.0;
-            col = col.push(
+            let indent = (h.level - min) as f32 * 14.0;
+            list = list.push(
                 button(row![
                     Space::new().width(indent),
                     text(h.title.clone())
-                        .size(13)
+                        .size(if h.level == min { 13.0 } else { 12.5 })
                         .wrapping(text::Wrapping::None)
                 ])
-                .style(ui::flat(tk, false))
-                .padding([3, 8])
+                .style(ui::row_item(tk, false))
+                .padding([4, 8])
                 .width(Length::Fill)
                 .on_press(Message::TocClick(h.line)),
             );
         }
-        row![
-            container(scrollable(col))
-                .width(Length::Fixed(TOC_WIDTH))
-                .height(Length::Fill)
-                .style(ui::bar(tk)),
-            rule::vertical(1).style(ui::line(tk)),
-        ]
-        .into()
+        col = col.push(list);
+        scrollable(col.padding(iced::padding::bottom(12)))
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).scroller_width(4),
+            ))
+            .height(Length::Fill)
+            .into()
     }
 
     fn editor_view(&self) -> Element<'_, Message> {
@@ -1990,7 +3209,7 @@ impl Folio {
             .font(theme::MONO_FONT)
             .size(theme::EDITOR_SIZE * self.cfg.zoom)
             .line_height(1.6)
-            .padding([18, 22])
+            .padding([28, 44])
             .wrapping(text::Wrapping::WordOrGlyph)
             .height(Length::Fill)
             .placeholder("…")
@@ -2014,7 +3233,7 @@ impl Folio {
                 Binding::from_key_press(kp)
             })
             .style(ui::editor(tk));
-        ed.into()
+        mouse_area(ed).on_right_press(Message::EditorContext).into()
     }
 
     fn preview_view(&self) -> Element<'_, Message> {
@@ -2035,14 +3254,15 @@ impl Folio {
         let zoom = self.cfg.zoom;
         let base = theme::BASE_SIZE * zoom;
         let mut settings = markdown::Settings::with_text_size(base, style);
-        settings.h1_size = (base * 2.0).into();
-        settings.h2_size = (base * 1.55).into();
-        settings.h3_size = (base * 1.28).into();
+        settings.h1_size = (base * 1.875).into();
+        settings.h2_size = (base * 1.5).into();
+        settings.h3_size = (base * 1.25).into();
         settings.h4_size = (base * 1.1).into();
         settings.h5_size = base.into();
         settings.h6_size = base.into();
-        settings.code_size = (base * 0.84).into();
-        settings.spacing = (base * 1.0).into();
+        settings.code_size = (base * 0.86).into();
+        settings.spacing = (base * 0.9).into();
+        self.blocks.borrow_mut().clear();
         let viewer = Viewer {
             base: d
                 .path
@@ -2050,6 +3270,14 @@ impl Folio {
                 .and_then(|p| p.parent())
                 .map(Path::to_path_buf),
             tokens: tk,
+            blocks: &self.blocks,
+            sel: self.sel,
+            lang: self.lang,
+            prefix: RefCell::new(String::new()),
+            joiner: Cell::new(None),
+            list_depth: Cell::new(0),
+            quote_depth: Cell::new(0),
+            cells: Cell::new(None),
         };
         let doc = markdown::view_with(d.preview.items(), settings, &viewer);
         let mut col = column![].spacing(14);
@@ -2081,44 +3309,127 @@ impl Folio {
             }
         }
         col = col.push(doc);
-        scrollable(
+        let page = scrollable(
             container(container(col).max_width(self.cfg.reading_width * zoom.max(1.0)))
                 .width(Length::Fill)
                 .center_x(Length::Fill)
-                .padding([28, 28]),
+                .padding(iced::padding::top(36).bottom(96).left(48).right(48)),
         )
         .id(PREVIEW_ID)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new().width(6).scroller_width(6),
+        ))
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+        mouse_area(page)
+            .on_press(Message::ClearSelection)
+            .on_right_press(Message::PreviewContext)
+            .into()
     }
 
     fn welcome(&self) -> Element<'_, Message> {
         let tk = self.tokens;
+        let action = |i: Icon, label: &'static str, keys: String, m: Message| {
+            button(
+                row![
+                    icons::icon(i, 17.0, tk.accent),
+                    text(label).size(14).color(tk.text).width(Length::Fill),
+                    text(keys).size(12).color(tk.text_dim),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .style(ui::row_item(tk, false))
+            .padding([7, 10])
+            .width(Length::Fill)
+            .on_press(m)
+        };
         let mut col = column![
-            text("Folio").size(34).color(tk.text),
-            text(self.tr(S::Welcome)).size(15).color(tk.text_dim),
+            row![
+                icons::icon(Icon::Logo, 34.0, tk.accent),
+                text("Folio").size(30).color(tk.text).font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..theme::UI_FONT
+                }),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+            text(self.tr(S::Welcome)).size(14).color(tk.text_dim),
+            Space::new().height(18),
+            action(
+                Icon::Plus,
+                self.tr(S::NewDocument),
+                Cmd::NewTab.shortcut(),
+                Message::NewTab
+            ),
+            action(
+                Icon::File,
+                self.tr(S::CmdOpen),
+                Cmd::Open.shortcut(),
+                Message::OpenDialog
+            ),
+            action(
+                Icon::OpenFolder,
+                self.tr(S::CmdOpenFolder),
+                String::new(),
+                Message::OpenFolderDialog
+            ),
+            Space::new().height(18),
+            text(self.tr(S::Recent).to_uppercase())
+                .size(11.5)
+                .color(tk.text_dim)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..theme::UI_FONT
+                }),
         ]
-        .spacing(10)
-        .align_x(Alignment::Center);
-        col = col.push(Space::new().height(14));
-        col = col.push(text(self.tr(S::Recent)).size(12).color(tk.text_dim));
-        if self.session.recents.is_empty() {
-            col = col.push(text(self.tr(S::NoRecent)).size(13).color(tk.text_dim));
+        .spacing(4)
+        .width(Length::Fixed(440.0));
+        let recents: Vec<&PathBuf> = self
+            .session
+            .recents
+            .iter()
+            .filter(|p| p.exists())
+            .take(8)
+            .collect();
+        if recents.is_empty() {
+            col = col.push(
+                container(text(self.tr(S::NoRecent)).size(13).color(tk.text_dim)).padding([6, 10]),
+            );
         }
-        for p in self.session.recents.iter().filter(|p| p.exists()).take(8) {
+        for p in recents {
             let name = p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            // La carpeta distingue archivos con el mismo nombre.
+            let dir = p.parent().map(|d| shorten_path(d, 40)).unwrap_or_default();
             col = col.push(
-                button(text(name).size(13.5))
-                    .style(ui::flat(tk, false))
-                    .padding([3, 12])
-                    .on_press(Message::OpenPath(p.clone())),
+                button(
+                    row![
+                        icons::icon(Icon::File, 15.0, tk.text_dim),
+                        text(name)
+                            .size(13.5)
+                            .color(tk.text)
+                            .wrapping(text::Wrapping::None),
+                        text(dir)
+                            .size(12)
+                            .color(tk.text_dim)
+                            .wrapping(text::Wrapping::None)
+                            .width(Length::Fill),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .style(ui::row_item(tk, false))
+                .padding([6, 10])
+                .width(Length::Fill)
+                .on_press(Message::OpenPath(p.clone())),
             );
         }
-        center(col).into()
+        scrollable(center(col).padding(40))
+            .height(Length::Fill)
+            .into()
     }
 
     fn content(&self) -> Element<'_, Message> {
@@ -2211,7 +3522,7 @@ impl Folio {
         )
         .padding(16)
         .width(Length::Fixed(380.0))
-        .style(ui::panel(tk));
+        .style(ui::sheet(tk));
         Some(
             container(panel)
                 .width(Length::Fill)
@@ -2260,7 +3571,7 @@ impl Folio {
         )
         .padding(10)
         .width(Length::Fixed(520.0))
-        .style(ui::panel(tk));
+        .style(ui::sheet(tk));
         Some(
             container(panel)
                 .width(Length::Fill)
@@ -2271,29 +3582,398 @@ impl Folio {
         )
     }
 
+    // ------------------------------------------------------------------ menús
+
+    fn cmd_entry(&self, c: Cmd, enabled: bool) -> Entry {
+        Entry::new(
+            c.label(self.lang),
+            c.shortcut(),
+            enabled.then_some(Message::Run(c)),
+        )
+    }
+
+    fn has_selection(&self) -> bool {
+        self.sel.is_some_and(|s| !s.is_empty()) || self.editor_selection().is_some()
+    }
+
+    fn menu_entries(&self, id: MenuId) -> Vec<Entry> {
+        let editing = self.editing();
+        let c = |cmd: Cmd| self.cmd_entry(cmd, true);
+        let e = |cmd: Cmd| self.cmd_entry(cmd, editing);
+        match id {
+            MenuId::File => vec![
+                Entry::new(
+                    self.tr(S::NewDocument),
+                    Cmd::NewTab.shortcut(),
+                    Some(Message::NewTab),
+                ),
+                c(Cmd::Open),
+                c(Cmd::OpenFolder),
+                Entry::Sep,
+                c(Cmd::Save),
+                c(Cmd::SaveAs),
+                Entry::Sep,
+                c(Cmd::ExportHtml),
+                c(Cmd::ExportPdf),
+                Entry::Sep,
+                c(Cmd::CloseTab),
+                Entry::new(
+                    self.tr(S::CloseFolder),
+                    "",
+                    self.session
+                        .workspace
+                        .is_some()
+                        .then_some(Message::CloseFolder),
+                ),
+                Entry::Sep,
+                c(Cmd::Quit),
+            ],
+            MenuId::Edit => vec![
+                e(Cmd::Undo),
+                e(Cmd::Redo),
+                Entry::Sep,
+                self.cmd_entry(Cmd::Cut, self.editor_selection().is_some()),
+                self.cmd_entry(Cmd::Copy, self.has_selection()),
+                self.cmd_entry(Cmd::CopyMarkdown, self.sel.is_some_and(|s| !s.is_empty())),
+                c(Cmd::Paste),
+                c(Cmd::SelectAll),
+                Entry::Sep,
+                c(Cmd::Find),
+                Entry::new(
+                    self.tr(S::Palette),
+                    keys("Ctrl+P"),
+                    Some(Message::OpenPalette),
+                ),
+                c(Cmd::Settings),
+            ],
+            MenuId::View => {
+                let mode = self.doc().mode;
+                let side = self.session.sidebar;
+                vec![
+                    Entry::new(self.tr(S::Read), "", Some(Message::SetMode(ViewMode::Read)))
+                        .checked(mode == ViewMode::Read),
+                    Entry::new(self.tr(S::Edit), "", Some(Message::SetMode(ViewMode::Edit)))
+                        .checked(mode == ViewMode::Edit),
+                    Entry::new(
+                        self.tr(S::Split),
+                        Cmd::Split.shortcut(),
+                        Some(Message::SetMode(ViewMode::Split)),
+                    )
+                    .checked(mode == ViewMode::Split),
+                    Entry::Sep,
+                    Entry::new(
+                        self.tr(S::Explorer),
+                        "",
+                        Some(Message::ShowPanel(SidebarPref::Explorer)),
+                    )
+                    .checked(side == SidebarPref::Explorer),
+                    Entry::new(
+                        self.tr(S::Contents),
+                        Cmd::Toc.shortcut(),
+                        Some(Message::ShowPanel(SidebarPref::Outline)),
+                    )
+                    .checked(side == SidebarPref::Outline),
+                    c(Cmd::Sidebar),
+                    Entry::Sep,
+                    c(Cmd::Theme),
+                    c(Cmd::Language),
+                    c(Cmd::Focus),
+                    Entry::Sep,
+                    c(Cmd::ZoomIn),
+                    c(Cmd::ZoomOut),
+                    c(Cmd::ZoomReset),
+                ]
+            }
+            MenuId::Format => vec![
+                e(Cmd::Bold),
+                e(Cmd::Italic),
+                e(Cmd::Strike),
+                e(Cmd::Code),
+                e(Cmd::Link),
+                Entry::Sep,
+                e(Cmd::H1),
+                e(Cmd::H2),
+                e(Cmd::H3),
+                Entry::Sep,
+                e(Cmd::Bullet),
+                e(Cmd::Numbered),
+                e(Cmd::Task),
+                e(Cmd::Quote),
+                e(Cmd::Table),
+                e(Cmd::AlignTable),
+                Entry::Sep,
+                e(Cmd::PasteImage),
+            ],
+            MenuId::Help => vec![
+                Entry::new(
+                    self.tr(S::Palette),
+                    keys("Ctrl+P"),
+                    Some(Message::OpenPalette),
+                ),
+                Entry::new(self.tr(S::Repository), "", Some(Message::OpenRepo)),
+                Entry::Sep,
+                c(Cmd::About),
+            ],
+        }
+    }
+
+    fn context_entries(&self, target: &CtxTarget, can_paste: bool) -> Vec<Entry> {
+        let op = |op: EditOp, on: bool| on.then_some(Message::EditOp(op));
+        let mut out = Vec::new();
+        match target {
+            CtxTarget::Preview { link } => {
+                if let Some(url) = link {
+                    out.push(Entry::new(
+                        self.tr(S::OpenLink),
+                        "",
+                        Some(Message::LinkClicked(url.clone())),
+                    ));
+                    out.push(Entry::new(
+                        self.tr(S::CopyLink),
+                        "",
+                        Some(Message::CopyLink(url.clone())),
+                    ));
+                    out.push(Entry::Sep);
+                }
+                let has = self.sel.is_some_and(|s| !s.is_empty());
+                out.extend([
+                    Entry::new(self.tr(S::CmdCut), Cmd::Cut.shortcut(), None),
+                    Entry::new(
+                        self.tr(S::CmdCopy),
+                        Cmd::Copy.shortcut(),
+                        op(EditOp::Copy, has),
+                    ),
+                    Entry::new(
+                        self.tr(S::CmdCopyMarkdown),
+                        Cmd::CopyMarkdown.shortcut(),
+                        op(EditOp::CopyMarkdown, has),
+                    ),
+                    Entry::new(
+                        self.tr(S::CmdPaste),
+                        Cmd::Paste.shortcut(),
+                        op(EditOp::Paste, can_paste),
+                    ),
+                    Entry::Sep,
+                    Entry::new(
+                        self.tr(S::CmdSelectAll),
+                        Cmd::SelectAll.shortcut(),
+                        op(EditOp::SelectAll, true),
+                    ),
+                    Entry::new(
+                        self.tr(S::FindSelection),
+                        "",
+                        op(EditOp::FindSelection, has),
+                    ),
+                ]);
+            }
+            CtxTarget::Editor => {
+                let has = self.editor_selection().is_some();
+                out.extend([
+                    Entry::new(
+                        self.tr(S::CmdCut),
+                        Cmd::Cut.shortcut(),
+                        op(EditOp::Cut, has),
+                    ),
+                    Entry::new(
+                        self.tr(S::CmdCopy),
+                        Cmd::Copy.shortcut(),
+                        op(EditOp::Copy, has),
+                    ),
+                    Entry::new(
+                        self.tr(S::CmdPaste),
+                        Cmd::Paste.shortcut(),
+                        op(EditOp::Paste, can_paste),
+                    ),
+                    Entry::Sep,
+                    Entry::new(
+                        self.tr(S::CmdSelectAll),
+                        Cmd::SelectAll.shortcut(),
+                        op(EditOp::SelectAll, true),
+                    ),
+                    Entry::new(
+                        self.tr(S::FindSelection),
+                        "",
+                        op(EditOp::FindSelection, has),
+                    ),
+                ]);
+            }
+        }
+        out
+    }
+
+    fn menu_panel(&self, entries: Vec<Entry>) -> Element<'_, Message> {
+        let tk = self.tokens;
+        let mut col = column![];
+        for e in entries {
+            match e {
+                Entry::Item {
+                    label,
+                    keys,
+                    msg,
+                    checked,
+                } => {
+                    let enabled = msg.is_some();
+                    let check: Element<'_, Message> = if checked {
+                        icons::icon(Icon::Check, 14.0, tk.accent)
+                    } else {
+                        Space::new().width(14).into()
+                    };
+                    let keys_color = if enabled {
+                        tk.text_dim
+                    } else {
+                        iced::Color {
+                            a: 0.45,
+                            ..tk.text_dim
+                        }
+                    };
+                    col = col.push(
+                        button(
+                            container(
+                                row![
+                                    check,
+                                    text(label)
+                                        .size(13)
+                                        .width(Length::Fill)
+                                        .wrapping(iced::widget::text::Wrapping::None),
+                                    text(keys).size(12).color(keys_color),
+                                ]
+                                .spacing(8)
+                                .align_y(Alignment::Center),
+                            )
+                            .center_y(Length::Fill),
+                        )
+                        .style(ui::menu_item(tk))
+                        .padding([0, 8])
+                        .height(Length::Fixed(MENU_ITEM_H))
+                        .width(Length::Fill)
+                        .on_press_maybe(msg),
+                    );
+                }
+                Entry::Sep => {
+                    col = col.push(
+                        container(rule::horizontal(1).style(ui::line(tk)))
+                            .padding([0, 6])
+                            .center_y(Length::Fixed(MENU_SEP_H)),
+                    );
+                }
+            }
+        }
+        opaque(
+            container(col)
+                .padding(6)
+                .width(Length::Fixed(MENU_W))
+                .style(ui::menu(tk)),
+        )
+    }
+
+    /// Menú desplegable o contextual, con la capa que lo cierra al pulsar fuera.
+    fn menu_layers(&self) -> Vec<Element<'_, Message>> {
+        let closer = |top: f32| -> Element<'_, Message> {
+            column![
+                Space::new().height(top),
+                mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                    .on_press(Message::CloseMenus)
+                    .on_right_press(Message::CloseMenus),
+            ]
+            .into()
+        };
+        if let Some(c) = &self.ctx {
+            let panel = self.menu_panel(self.context_entries(&c.target, c.can_paste));
+            return vec![closer(0.0), place_any(panel, c.pos.x, c.pos.y)];
+        }
+        if let Some(id) = self.menu {
+            let mut x = LOGO_W;
+            for m in MenuId::ALL {
+                if m == id {
+                    break;
+                }
+                x += menu_title_w(self.tr(m.label())) + MENU_GAP;
+            }
+            let panel = self.menu_panel(self.menu_entries(id));
+            return vec![closer(TITLEBAR_H), place_any(panel, x, TITLEBAR_H - 3.0)];
+        }
+        Vec::new()
+    }
+
+    fn about_view(&self) -> Option<Element<'_, Message>> {
+        if !self.about {
+            return None;
+        }
+        let tk = self.tokens;
+        let panel = container(
+            column![
+                icons::icon(Icon::Logo, 44.0, tk.accent),
+                text("Folio").size(24).font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..theme::UI_FONT
+                }),
+                text(format!("{} {}", self.tr(S::Version), crate::cli::VERSION))
+                    .size(13)
+                    .color(tk.text_dim),
+                text(self.tr(S::AboutText))
+                    .size(13.5)
+                    .align_x(Alignment::Center),
+                Space::new().height(6),
+                row![
+                    button(text(self.tr(S::Repository)).size(13))
+                        .style(ui::flat(tk, false))
+                        .padding([6, 12])
+                        .on_press(Message::OpenRepo),
+                    button(text(self.tr(S::Close)).size(13))
+                        .style(ui::solid(tk))
+                        .padding([6, 14])
+                        .on_press(Message::ToggleAbout),
+                ]
+                .spacing(8),
+            ]
+            .spacing(8)
+            .align_x(Alignment::Center),
+        )
+        .padding(24)
+        .width(Length::Fixed(360.0))
+        .style(ui::sheet(tk));
+        Some(
+            container(opaque(panel))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .padding(iced::Padding::ZERO.top(110))
+                .into(),
+        )
+    }
+
     fn view(&self) -> Element<'_, Message> {
         let tk = self.tokens;
+        let mut main = column![];
+        if !self.focus {
+            main = main.push(self.tabbar());
+            main = main.push(self.doc_header());
+            if let Some(b) = self.conflict_banner() {
+                main = main.push(b);
+            }
+            if let Some(b) = self.notice_banner() {
+                main = main.push(b);
+            }
+            if let Some(s) = self.search_bar() {
+                main = main.push(s);
+                main = main.push(rule::horizontal(1).style(ui::line(tk)));
+            }
+        }
+        main = main.push(self.content());
+        let mut body = row![];
+        if !self.focus {
+            body = body.push(self.activity_bar());
+            body = body.push(rule::vertical(1).style(ui::line(tk)));
+            if let Some(s) = self.sidebar() {
+                body = body.push(s);
+            }
+        }
+        body = body.push(main.width(Length::Fill).height(Length::Fill));
         let mut page = column![];
         if !self.focus {
             page = page.push(self.titlebar());
-            page = page.push(self.tabbar());
             page = page.push(rule::horizontal(1).style(ui::line(tk)));
-            if let Some(b) = self.conflict_banner() {
-                page = page.push(b);
-            }
-            if let Some(b) = self.notice_banner() {
-                page = page.push(b);
-            }
-            if let Some(s) = self.search_bar() {
-                page = page.push(s);
-                page = page.push(rule::horizontal(1).style(ui::line(tk)));
-            }
         }
-        let mut body = row![];
-        if self.show_toc && !self.focus {
-            body = body.push(self.toc_panel());
-        }
-        body = body.push(self.content());
         page = page.push(body.height(Length::Fill));
         if !self.focus {
             page = page.push(rule::horizontal(1).style(ui::line(tk)));
@@ -2310,25 +3990,29 @@ impl Folio {
         if let Some(p) = self.palette_view() {
             layers.push(p);
         }
+        if let Some(p) = self.about_view() {
+            layers.push(p);
+        }
         if let Some((msg, _)) = &self.toast {
             layers.push(
                 container(
                     container(text(msg.clone()).size(13))
                         .padding([8, 14])
-                        .style(ui::panel(tk)),
+                        .style(ui::menu(tk)),
                 )
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::End)
                 .align_y(Alignment::End)
-                .padding(18)
+                .padding(iced::padding::right(18).bottom(40))
                 .into(),
             );
         }
         if !self.focus && !NATIVE_CHROME {
             layers.push(resize_borders());
         }
-        stack(layers).into()
+        layers.extend(self.menu_layers());
+        select::tracker(stack(layers), Message::ContextAt).into()
     }
 }
 
@@ -2355,6 +4039,51 @@ fn shorten(name: &str, max: usize) -> String {
     }
     let keep: String = name.chars().take(max.saturating_sub(1)).collect();
     format!("{}…", keep.trim_end())
+}
+
+/// Atajo escrito como en Linux, en la notación de la plataforma.
+fn keys(s: &str) -> String {
+    if cfg!(target_os = "macos") {
+        palette::to_mac(s)
+    } else {
+        s.to_string()
+    }
+}
+
+/// Coloca un panel flotante en `(x, y)` sin tapar el resto de la ventana.
+fn place_any<'a>(p: Element<'a, Message>, x: f32, y: f32) -> Element<'a, Message> {
+    container(p)
+        .padding(iced::padding::left(x).top(y))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// Ruta abreviada para mostrar: `~` en vez de la carpeta personal y «…» si es larga.
+fn shorten_path(p: &Path, max: usize) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let s = match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
+        Some(rel) if rel.as_os_str().is_empty() => "~".to_string(),
+        Some(rel) => format!("~/{}", rel.display()),
+        None => p.display().to_string(),
+    };
+    let n = s.chars().count();
+    if n <= max {
+        return s;
+    }
+    let tail: String = s.chars().skip(n - max.saturating_sub(1)).collect();
+    format!("…{tail}")
+}
+
+/// El número más bajo (desde 1) que no usa ningún «Sin título» abierto.
+fn lowest_free(used: impl Iterator<Item = u32>) -> u32 {
+    let used: HashSet<u32> = used.collect();
+    (1..).find(|n| !used.contains(n)).unwrap_or(1)
+}
+
+/// Ancho fijo de cada título de la barra de menús (así se sabe dónde abrir su menú).
+fn menu_title_w(label: &str) -> f32 {
+    label.chars().count() as f32 * 7.4 + 22.0
 }
 
 /// Bordes invisibles para redimensionar la ventana sin decoraciones.
@@ -2426,6 +4155,21 @@ fn resize_borders<'a>() -> Element<'a, Message> {
         ),
     ];
     column![top, mid, bottom].into()
+}
+
+#[cfg(test)]
+mod numbering {
+    use super::lowest_free;
+
+    #[test]
+    fn sin_titulo_reutiliza_el_numero_libre_mas_bajo() {
+        // Sin otros «Sin título» abiertos vuelve a ser 1 (los archivos llevan 0).
+        assert_eq!(lowest_free([].into_iter()), 1);
+        assert_eq!(lowest_free([0, 0].into_iter()), 1);
+        assert_eq!(lowest_free([1, 2].into_iter()), 3);
+        assert_eq!(lowest_free([2, 3].into_iter()), 1);
+        assert_eq!(lowest_free([1, 3].into_iter()), 2);
+    }
 }
 
 #[cfg(all(test, not(target_os = "macos")))]

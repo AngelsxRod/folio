@@ -8,6 +8,7 @@ license = "MIT"
 [dependencies]
 directories = "6.0.0"
 iced = { version = "0.14.0", features = ["markdown", "highlighter", "image", "svg", "tokio", "advanced"] }
+libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 notify = "9.0.0"
 printpdf = { version = "0.13.1", default-features = false }
@@ -48,6 +49,10 @@ assets = [
     ["packaging/io.github.AngelsxRod.Folio.metainfo.xml", "usr/share/metainfo/", "644"],
     ["assets/folio.svg", "usr/share/icons/hicolor/scalable/apps/folio.svg", "644"],
     ["README.md", "usr/share/doc/folio/README.md", "644"],
+    ["packaging/folio.1", "usr/share/man/man1/folio.1", "644"],
+    ["packaging/completions/folio.bash", "usr/share/bash-completion/completions/folio", "644"],
+    ["packaging/completions/_folio", "usr/share/zsh/vendor-completions/_folio", "644"],
+    ["packaging/completions/folio.fish", "usr/share/fish/vendor_completions.d/folio.fish", "644"],
 ]
 
 [profile.release]

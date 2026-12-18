@@ -421,6 +421,12 @@ fn rebuild_menu(mtm: MainThreadMarker) {
         vec![
             Item::Cmd(Cmd::NewTab, ("Nueva pestaña", "New Tab"), "t", CMD),
             Item::Cmd(Cmd::Open, ("Abrir…", "Open…"), "o", CMD),
+            Item::Cmd(
+                Cmd::OpenFolder,
+                ("Abrir carpeta…", "Open Folder…"),
+                "",
+                NONE,
+            ),
             Item::Sep,
             Item::Cmd(Cmd::CloseTab, ("Cerrar pestaña", "Close Tab"), "w", CMD),
             Item::Cmd(Cmd::Save, ("Guardar", "Save"), "s", CMD),
@@ -449,6 +455,12 @@ fn rebuild_menu(mtm: MainThreadMarker) {
             Item::Sep,
             Item::Edit(0, ("Cortar", "Cut")),
             Item::Edit(1, ("Copiar", "Copy")),
+            Item::Cmd(
+                Cmd::CopyMarkdown,
+                ("Copiar como Markdown", "Copy as Markdown"),
+                "c",
+                shift_cmd(),
+            ),
             Item::Edit(2, ("Pegar", "Paste")),
             Item::Cmd(
                 Cmd::PasteImage,
@@ -505,6 +517,13 @@ fn rebuild_menu(mtm: MainThreadMarker) {
                 "e",
                 shift_cmd(),
             ),
+            Item::Cmd(
+                Cmd::Sidebar,
+                ("Mostrar barra lateral", "Show Sidebar"),
+                "b",
+                shift_cmd(),
+            ),
+            Item::Cmd(Cmd::Explorer, ("Explorador", "Explorer"), "", NONE),
             Item::Cmd(
                 Cmd::Toc,
                 ("Mostrar índice", "Show Outline"),

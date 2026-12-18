@@ -1,0 +1,88 @@
+.TH FOLIO 1 "diciembre de 2026" "Folio 0.2.0" "Órdenes de usuario"
+.SH NOMBRE
+folio \- visor y editor de Markdown nativo
+.SH SINOPSIS
+.B folio
+[\fIOPCIONES\fR] [\fIARCHIVO\fR[:\fILÍNEA\fR] | \fICARPETA\fR | \fB\-\fR]...
+.br
+.B folio \-\-export
+\fBhtml\fR|\fBpdf\fR \fIARCHIVO\fR... [\fB\-o\fR \fISALIDA\fR]
+.SH DESCRIPCIÓN
+Folio abre documentos Markdown en una ventana con modos de lectura, edición y vista dividida.
+.PP
+Cuando se lanza desde una terminal, Folio se separa de ella: la terminal se puede cerrar y la
+ventana sigue abierta. Los mensajes del proceso se guardan en
+\fI~/.local/state/folio/folio.log\fR.
+.PP
+Si Folio ya está abierto, los archivos indicados se abren como pestañas nuevas en esa ventana.
+.PP
+Todo argumento que empiece por \fB\-\fR es una opción. Para abrir un archivo cuyo nombre empiece
+por guion, escríbelo después de \fB\-\-\fR.
+.SH OPCIONES
+.TP
+.BR \-h ", " \-\-help
+Muestra la ayuda.
+.TP
+.BR \-V ", " \-\-version
+Muestra la versión.
+.TP
+.BR \-f ", " \-\-foreground
+Se queda en la terminal en lugar de separarse de ella.
+.TP
+.BR \-n ", " \-\-new
+Abre un documento vacío.
+.TP
+.BR \-r ", " \-\-read
+Abre los archivos en modo lectura.
+.TP
+.BR \-e ", " \-\-edit
+Abre los archivos en modo edición.
+.TP
+.BR \-s ", " \-\-split
+Abre los archivos en vista dividida.
+.TP
+.BI \-\-export " FORMATO"
+Exporta los archivos a \fBhtml\fR o \fBpdf\fR sin abrir la ventana. La salida se escribe junto
+al original con la extensión nueva, salvo que se indique \fB\-\-output\fR.
+.TP
+.BI \-o ", " \-\-output " RUTA"
+Archivo de salida de \fB\-\-export\fR (solo con un archivo de entrada).
+.TP
+.BI \-\-completions " SHELL"
+Imprime el autocompletado para \fBbash\fR, \fBzsh\fR o \fBfish\fR.
+.TP
+.B \-
+Lee el documento de la entrada estándar y lo abre como documento nuevo.
+.TP
+.B \-\-
+Lo que sigue son archivos, aunque empiecen por guion.
+.SH ARGUMENTOS
+.TP
+.IR ARCHIVO : LÍNEA
+Abre el archivo en esa línea. También se acepta \fIARCHIVO\fR:\fILÍNEA\fR:\fICOLUMNA\fR, como lo
+imprimen grep y los compiladores.
+.TP
+.I CARPETA
+Muestra la carpeta en el explorador de la barra lateral.
+.SH EJEMPLOS
+.TP
+.B folio notas.md:42
+Abre notas.md en la línea 42.
+.TP
+.B folio .
+Muestra la carpeta actual en el explorador.
+.TP
+.B cat README.md | folio \-
+Abre lo que llega por la tubería.
+.TP
+.B folio \-\-export pdf informe.md
+Crea informe.pdf.
+.SH ARCHIVOS
+.TP
+.I ~/.config/folio/config.toml
+Ajustes.
+.TP
+.I ~/.local/state/folio/
+Sesión, recuperación y registro.
+.SH ESTADO DE SALIDA
+0 si todo fue bien, 1 si falló una exportación y 2 si los argumentos no son válidos.
