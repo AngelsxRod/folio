@@ -10,7 +10,7 @@ directories = "6.0.0"
 iced = { version = "0.14.0", features = ["markdown", "highlighter", "image", "svg", "tokio", "advanced"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 notify = "9.0.0"
-printpdf = { version = "0.13.1", default-features = false }
+printpdf = { version = "0.14.0", default-features = false }
 pulldown-cmark = "0.13"
 rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
